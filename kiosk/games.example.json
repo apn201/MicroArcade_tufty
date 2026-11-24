@@ -416,14 +416,15 @@
     },
     {
       "id": "guyspy",
-      "title": "Guy Spy",
+      "title": "Guy Spy (Tufty)",
       "engine": "jsdos",
       "exodos": "Guy Spy and the Crystals of Armageddon (1992)",
       "bundle": "guy-spy-and-the-crystals-of-armageddon-1992.jsdos",
       "catalog": [
+        "play",
         "demo"
       ],
-      "verified": "title and credits loop; starting a game not tried yet",
+      "verified": "Tufty trial: full direction and fire mapping is available; gameplay needs device verification",
       "note": "A ReadySoft CD title. Its disc image mounts as D:, which needed the bundler to match the image's file-name case. Answers VGA, no sound, no joystick.",
       "boot_keys": [
         {
