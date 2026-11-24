@@ -148,7 +148,7 @@ class Probe:
         return result
 
     def queue_input(self):
-        if self.tx is not None:
+        if self.sock is None or self.tx is not None:
             return
         now = self.now()
         if time.ticks_diff(now, self.last_input) < getattr(settings, "INPUT_PERIOD_MS", 33):
@@ -243,8 +243,11 @@ class Probe:
                     self.phase = "connect"
             else:
                 self.stream_step()
-                self.queue_input()
-                if self.tx is not None:
+                # stream_step may have detected a closed socket and moved us
+                # to retry.  Never enqueue or write after that transition.
+                if self.sock is not None and self.phase not in ("retry", "wifi", "connect"):
+                    self.queue_input()
+                if self.sock is not None and self.tx is not None:
                     self.write_step()
             if getattr(settings, "DEBUG", True) and time.ticks_diff(self.now(), self.stats_at) >= 5000:
                 self.report()
