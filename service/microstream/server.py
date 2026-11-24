@@ -52,9 +52,12 @@ class Config:
         self.bind = "0.0.0.0"
         self.port = 20002
         self.token = ""
-        self.width = 320
-        self.height = 240
-        self.fps = 12
+        # Tufty's display driver doubles this 160x120 framebuffer onto the
+        # physical 320x240 panel. It cuts decode, Wi-Fi and diff work by 4x,
+        # which is what makes 20fps possible on stock MicroPython.
+        self.width = 160
+        self.height = 120
+        self.fps = 20
         self.quality = 55
         self.chroma444 = False
         # Divides both dimensions of Tufty2350's 320x240 panel.  A 32-pixel
@@ -79,7 +82,7 @@ class Config:
         # Milliseconds between the fragments of one update. Devices whose
         # socket holds a single datagram drop anything that arrives while they
         # are still holding the previous one.
-        self.frag_gap_ms = 0
+        self.frag_gap_ms = -1
         # Trade JPEG quality to keep an update inside one datagram.
         self.fit_datagram = True
         # Even with acknowledged references, a periodic full frame is cheap

@@ -125,12 +125,17 @@ class Inputs:
 class Terminal:
     def __init__(self):
         # Badgeware initialises these globals before launching an app.
-        badge.mode(HIRES | VSYNC)
+        # LORES is a hardware-scaled 160x120 framebuffer. It fills the same
+        # 320x240 panel as HIRES but cuts streaming work by four, enabling the
+        # 20fps arcade profile over the badge's MicroPython Wi-Fi stack.
+        self.full_res = getattr(settings, "FULL_RES", False)
+        badge.mode((HIRES if self.full_res else LORES) | VSYNC)
         display.set_framerate(getattr(settings, "DISPLAY_FPS", 30))
         self.width = display.WIDTH
         self.height = display.HEIGHT
-        if (self.width, self.height) != (320, 240):
-            raise RuntimeError("Tufty full-resolution mode is unavailable")
+        expected = (320, 240) if self.full_res else (160, 120)
+        if (self.width, self.height) != expected:
+            raise RuntimeError("Tufty display mode is unavailable")
 
         # Tufty's framebuffer stores 0x00BBGGRR words.  The driver converts
         # those words to panel-native RGB565 in C while flushing the display.
@@ -191,10 +196,10 @@ class Terminal:
         screen.pen = color.rgb(0, 0, 0)
         screen.clear()
         screen.pen = color.rgb(255, 150, 55)
-        screen.text(line1, 12, 92)
+        screen.text(line1, 8, self.height // 2 - 12)
         if line2:
             screen.pen = color.rgb(160, 170, 190)
-            screen.text(line2, 12, 116)
+            screen.text(line2, 8, self.height // 2 + 4)
         display.update()
         print(line1, line2)
 

@@ -12,10 +12,13 @@ original M5Stack AtomS3R firmware.
 | App install | UIFlow/serial file upload | Tufty Disk Mode; copy an app folder into `apps` |
 
 The protocol still sends three acceleration fields, set to zero by the Tufty
-client for compatibility. The server defaults are now 320×240, a 40-pixel
-tile (which divides both dimensions), 4:3 letterboxing, the visible DOOM
-status bar and button-only controls. It prefers deflate payloads because the
-stock Tufty firmware does not expose a streamed JPEG decoder.
+client for compatibility. The default performance profile is **160×120**,
+which Tufty's driver doubles onto its physical 320×240 panel. This reduces the
+stream workload by four and targets 20fps; set `FULL_RES = True` and use
+`--size 320x240` only when full resolution matters more than motion. It uses
+40-pixel tiles, 4:3 letterboxing, the visible DOOM status bar and button-only
+controls. It prefers deflate payloads because the stock Tufty firmware does
+not expose a streamed JPEG decoder.
 
 ## Controls
 
