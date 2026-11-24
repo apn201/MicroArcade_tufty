@@ -23,6 +23,7 @@ ACK = 65
 INPUT = 73
 FRAGMENT_BYTES = 1200
 FRAGMENT_GAP_MS = 4
+RETRY_MS = 180
 
 
 def make_jpeg(width, height, quality, sequence):
@@ -50,7 +51,7 @@ def make_jpeg(width, height, quality, sequence):
 
 
 class ProbeServer:
-    def __init__(self, host, port, width, height, fps, quality, gap_ms):
+    def __init__(self, host, port, width, height, fps, quality, gap_ms, retry_ms):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((host, port))
         self.sock.setblocking(False)
@@ -58,15 +59,19 @@ class ProbeServer:
         self.period = 1.0 / fps
         self.quality = quality
         self.gap_s = gap_ms / 1000.0
+        self.retry_s = retry_ms / 1000.0
         self.client = None
         self.sequence = 0
         self.active_packets = None
         self.active_index = 0
         self.active_id = None
         self.active_started = 0.0
+        self.active_first_started = 0.0
         self.last_fragment = 0.0
         self.next_frame = time.monotonic()
-        self.frames = self.bytes_sent = self.inputs = 0
+        self.bursts = self.bytes_sent = self.inputs = 0
+        self.completed = self.retries = 0
+        self.ack_latency_sum = self.ack_latency_max = 0.0
         self.last_report = time.monotonic()
 
     def start_frame(self, now):
@@ -80,6 +85,7 @@ class ProbeServer:
         self.active_id = self.sequence
         self.active_index = 0
         self.active_started = now
+        self.active_first_started = now
         self.last_fragment = now - self.gap_s
 
     def on_packet(self, data, addr):
@@ -96,6 +102,10 @@ class ProbeServer:
         if data[0] == ACK and len(data) >= 3:
             frame_id = struct.unpack_from("<H", data, 1)[0]
             if frame_id == self.active_id:
+                latency = time.monotonic() - self.active_first_started
+                self.completed += 1
+                self.ack_latency_sum += latency
+                self.ack_latency_max = max(self.ack_latency_max, latency)
                 self.active_packets = None
                 self.active_index = 0
                 self.active_id = None
@@ -129,20 +139,27 @@ class ProbeServer:
                 self.bytes_sent += len(packet)
                 self.last_fragment = now
                 if self.active_index == len(self.active_packets):
-                    self.frames += 1
+                    self.bursts += 1
             # A lost fragment does not cause a burst or a display backlog.
             # Repeat the *same* frame so the badge can finish its reassembly
             # from whichever fragments reached it, rather than abandoning it.
             if (self.active_id is not None and self.active_packets and
                     self.active_index == len(self.active_packets) and
-                    now - self.active_started > 0.8):
+                    now - self.active_started > self.retry_s):
                 self.active_index = 0
                 self.active_started = now
+                self.retries += 1
             if now - self.last_report >= 5:
                 elapsed = now - self.last_report
-                print("probe: %.1f fps %.1f kB/s inputs %d" %
-                      (self.frames / elapsed, self.bytes_sent / 1024.0 / elapsed, self.inputs))
-                self.frames = self.bytes_sent = self.inputs = 0
+                average_ack = (self.ack_latency_sum / self.completed * 1000.0
+                               if self.completed else 0.0)
+                print("probe: delivered %.1f fps %.1f kB/s ack %.0f/%.0fms retries %d bursts %d inputs %d" %
+                      (self.completed / elapsed, self.bytes_sent / 1024.0 / elapsed,
+                       average_ack, self.ack_latency_max * 1000.0, self.retries,
+                       self.bursts, self.inputs))
+                self.bursts = self.bytes_sent = self.inputs = 0
+                self.completed = self.retries = 0
+                self.ack_latency_sum = self.ack_latency_max = 0.0
                 self.last_report = now
             time.sleep(0.001)
 
@@ -155,10 +172,12 @@ def main():
     ap.add_argument("--fps", type=int, default=20)
     ap.add_argument("--quality", type=int, default=45)
     ap.add_argument("--fragment-gap", type=int, default=FRAGMENT_GAP_MS)
+    ap.add_argument("--retry-ms", type=int, default=RETRY_MS,
+                    help="re-send an incomplete frame after this many milliseconds")
     args = ap.parse_args()
     width, height = (int(n) for n in args.size.lower().split("x", 1))
     ProbeServer(args.host, args.port, width, height, args.fps, args.quality,
-                args.fragment_gap).run()
+                args.fragment_gap, args.retry_ms).run()
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ server/build/
 client/config.py
 client/tufty_app/micro_arcade/settings.py
 tufty_native/apps/tufty_probe/settings.py
+tufty_native/apps/tufty_tcp_probe/settings.py
 
 # python
 __pycache__/
