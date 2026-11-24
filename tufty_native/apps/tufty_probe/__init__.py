@@ -71,18 +71,21 @@ class Probe:
         print(title, detail)
 
     def open_socket(self):
-        addr = socket.getaddrinfo(settings.SERVER_HOST,
-                                  getattr(settings, "SERVER_PORT", PORT))[0][-1]
+        self.server_host = settings.SERVER_HOST
+        self.server_port = getattr(settings, "SERVER_PORT", PORT)
+        addr = socket.getaddrinfo(self.server_host, self.server_port)[0][-1]
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.connect(addr)
         self.sock.setblocking(False)
-        self.status("TUFTY UDP PROBE", "waiting for server")
+        self.status("TUFTY UDP PROBE", "%s:%d" % (self.server_host, self.server_port))
 
     def send_hello(self):
         try:
-            self.sock.send(HELLO + struct.pack("<BHH", VERSION, 320, 240))
-        except OSError:
-            pass
+            sent = self.sock.send(HELLO + struct.pack("<BHH", VERSION, 320, 240))
+            if sent != 9:
+                self.status("TUFTY UDP PROBE", "hello sent %s" % sent)
+        except OSError as exc:
+            self.status("TUFTY UDP PROBE", "hello errno %s" % getattr(exc, "errno", "?"))
         self.last_hello = time.ticks_ms()
 
     def buttons(self):
