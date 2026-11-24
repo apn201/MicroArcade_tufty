@@ -55,6 +55,7 @@ class ProbeServer:
         completed = 0
         bytes_sent = 0
         inputs = 0
+        decode_sum = blit_sum = present_sum = 0
         last_report = time.monotonic()
         while True:
             started = time.monotonic()
@@ -68,8 +69,12 @@ class ProbeServer:
             while True:
                 kind = recv_exact(client, 1)[0]
                 if kind == ACK:
-                    frame_id = struct.unpack("<H", recv_exact(client, 2))[0]
+                    frame_id, decode_us, blit_us, present_us = struct.unpack(
+                        "<HIII", recv_exact(client, 14))
                     if frame_id == sequence:
+                        decode_sum += decode_us
+                        blit_sum += blit_us
+                        present_sum += present_us
                         break
                 elif kind == INPUT:
                     _seq, buttons = struct.unpack("<IH", recv_exact(client, 6))
@@ -83,10 +88,14 @@ class ProbeServer:
             now = time.monotonic()
             if now - last_report >= 5:
                 elapsed = now - last_report
-                print("probe: delivered %.1f fps %.1f kB/s frame %.1f kB inputs %d" %
+                print("probe: delivered %.1f fps %.1f kB/s frame %.1f kB client decode/blit/present %.1f/%.1f/%.1fms inputs %d" %
                       (completed / elapsed, bytes_sent / 1024.0 / elapsed,
-                       bytes_sent / 1024.0 / completed, inputs))
+                       bytes_sent / 1024.0 / completed,
+                       decode_sum / 1000.0 / completed,
+                       blit_sum / 1000.0 / completed,
+                       present_sum / 1000.0 / completed, inputs))
                 completed = bytes_sent = inputs = 0
+                decode_sum = blit_sum = present_sum = 0
                 last_report = now
             remaining = self.period - (time.monotonic() - started)
             if remaining > 0:

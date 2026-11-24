@@ -147,7 +147,9 @@ class Probe:
         self.present_us += time.ticks_diff(t3, t2)
         self.frames += 1
         self.rx_bytes += self.jpeg_length
-        self.queue(bytes((ACK,)) + struct.pack("<H", self.frame_id))
+        self.queue(bytes((ACK,)) + struct.pack(
+            "<HIII", self.frame_id,
+            time.ticks_diff(t1, t0), time.ticks_diff(t2, t1), time.ticks_diff(t3, t2)))
         self.frame_id = -1
         self.header_at = self.jpeg_at = self.jpeg_length = 0
 
