@@ -1,0 +1,2399 @@
+{
+  "title": "MICRO ARCADE",
+  "_comment": [
+    "The kiosk library. Copy to games.json and edit; games.json is gitignored,",
+    "so a personal library stays out of the repository. Bundles are never",
+    "committed either.",
+    "",
+    "CONTROL BUDGET: a tilt sensor and one button, and the button is the",
+    "screen itself -- pressing it hides the picture. Tilt carries anything",
+    "continuous; the button is for taps. Long press is reserved by the kiosk",
+    "for 'back to the menu' and cannot be bound. Nothing needing a held",
+    "button, a mouse, or typing.",
+    "",
+    "SELECT AND PLAY: the cabinet cannot read a DOS menu -- the text is",
+    "unreadable at 128x128 and there is no pointer -- so boot_keys has to",
+    "carry a title all the way from the launcher into gameplay: sound-card",
+    "prompt, title screens, pilot name, difficulty, briefing, the lot. Every",
+    "entry below was auditioned by scripting those keys, then holding a",
+    "movement key and checking that the picture answered it. A title that",
+    "could not be driven into gameplay is not in this file.",
+    "",
+    "BUNDLES: `exodos` names the entry in an eXoDOS collection. Build one with",
+    "  python server/jsdos/from-exodos.py \"Heretic (1994)\"",
+    "which writes the .jsdos named in `bundle` next to the js-dos backend, or",
+    "build every title in this file at once with",
+    "  python server/jsdos/build-library.py",
+    "",
+    "BOOT KEYS: each step waits that many milliseconds after the previous one,",
+    "then taps a key. To work out a sequence for a new title, run",
+    "  python server/jsdos/audition.py \"Some Game (1993)\"",
+    "which writes a filmstrip of what it saw next to the backend: read the",
+    "menu it stalled on, add the keys that answer it, and run it again.",
+    "",
+    "Key names: service/microstream/keys.py. Roles: left right up down fire",
+    "double use run start menu.",
+    "",
+    "CATALOGUES: the menu lists entries whose \"catalog\" includes \"play\"; the",
+    "demo reel runs entries that include \"demo\". Leave it out for both. The",
+    "reel boots real games live, controls working; \"demo_keys\" replaces",
+    "boot_keys there and \"demo_s\" overrides how long a title stays up.",
+    "",
+    "SETTINGS: kiosk.double_click and reel.double_click are \"game\" (the game",
+    "gets it) or \"next\" (skip to the next title). reel.advance_s moves the",
+    "reel on by itself, 0 to wait for a double click. reel.idle_s starts the",
+    "reel from an untouched menu, 0 never. run.py --reel starts in the reel.",
+    "",
+    "EXODOS: a DOS title with no bundle runs in place from the collection at",
+    "exodos.root (or EXODOS_ROOT, or run.py --exodos-root): nothing copied.",
+    "prefer \"in_place\" skips bundles even when they exist. max_mb skips zips",
+    "too big to run, since one takes about five times its size in memory.",
+    "",
+    "AUTOPILOT: in the reel, a title nobody is holding plays itself once its",
+    "boot keys are done: reel.autopilot holds, taps and weaves between roles",
+    "(forward and fire by default). A title's \"demo_input\" overrides it, or",
+    "false leaves it alone. Pressing or tilting takes over at once; the",
+    "autopilot resumes after 6 idle seconds."
+  ],
+  "kiosk": {
+    "double_click": "game"
+  },
+  "reel": {
+    "advance_s": 45,
+    "double_click": "next",
+    "idle_s": 120,
+    "autopilot": {
+      "hold": [
+        "up"
+      ],
+      "tap": [
+        "fire"
+      ],
+      "tap_ms": 600,
+      "weave": [
+        "left",
+        "left",
+        "right"
+      ],
+      "weave_ms": 2000,
+      "weave_hold_ms": 500
+    }
+  },
+  "exodos": {
+    "root": "",
+    "prefer": "bundle",
+    "max_mb": 700
+  },
+  "games": [
+    {
+      "id": "skyrim",
+      "title": "Skyrim",
+      "engine": "video",
+      "file": "media/skyrim_lores.mp4",
+      "start_s": 0,
+      "loop": true,
+      "verified": "a recording, not the game: plays in real time and loops",
+      "note": "Not emulated and not interactive. A video, streamed through the same rectangle pipeline as every game, because a dumb terminal cannot tell the difference. Supply your own file in kiosk/media/; it is gitignored and never goes in the repository.",
+      "catalog": [
+        "demo"
+      ],
+      "demo_input": false
+    },
+    {
+      "id": "secondreality",
+      "title": "Second Reality",
+      "engine": "video",
+      "file": "media/second_reality.mp4",
+      "catalog": [
+        "demo"
+      ],
+      "loop": true,
+      "verified": "slot only: appears once the video file is in kiosk/media/",
+      "note": "Future Crew, 1993. Recorded rather than emulated; drop a capture of it at kiosk/media/second_reality.mp4 and it joins the demo reel.",
+      "demo_input": false
+    },
+    {
+      "id": "dlair",
+      "title": "Dragon's Lair",
+      "engine": "jsdos",
+      "exodos": "Dragon's Lair (1989)",
+      "bundle": "dragon-s-lair-1989.jsdos",
+      "catalog": [
+        "play",
+        "demo"
+      ],
+      "verified": "starts a game (score and lives screen, drawbridge scene); timing windows with tilt not yet tried on the device",
+      "note": "The laserdisc game, in ReadySoft's PC version. Every scene is a quick-time event: lean the way Dirk has to go, tap to swing the sword. Left alone it plays its own attract demo, which is what the reel shows.",
+      "boot_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        },
+        {
+          "wait": 10500,
+          "key": "space"
+        },
+        {
+          "wait": 2000,
+          "key": "space"
+        }
+      ],
+      "demo_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": false
+    },
+    {
+      "id": "singe",
+      "title": "Singe's Castle",
+      "engine": "jsdos",
+      "exodos": "Dragon's Lair - Escape from Singe's Castle (1991)",
+      "bundle": "dragon-s-lair-escape-from-singe-s-castle-1991.jsdos",
+      "catalog": [
+        "play",
+        "demo"
+      ],
+      "verified": "starts a game (Dirk in the castle); timing with tilt not yet tried",
+      "note": "Dragon's Lair's sequel scenes. ReadySoft's setup screen wants letters: V for VGA, N for no sound, N for no joystick, N for no install.",
+      "boot_keys": [
+        {
+          "wait": 4000,
+          "key": "v"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 7000,
+          "key": "space"
+        },
+        {
+          "wait": 2000,
+          "key": "space"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1500,
+        "weave": [
+          "up",
+          "left",
+          "right"
+        ],
+        "weave_ms": 1700,
+        "weave_hold_ms": 200
+      }
+    },
+    {
+      "id": "dlair2",
+      "title": "Dragon's Lair II",
+      "engine": "jsdos",
+      "exodos": "Dragon's Lair II - Time Warp (1990)",
+      "bundle": "dragon-s-lair-ii-time-warp-1990.jsdos",
+      "catalog": [
+        "play",
+        "demo"
+      ],
+      "verified": "starts a game (score and lives screen, tavern scene); timing with tilt not yet tried",
+      "note": "Time Warp reads the numeric keypad: numpad 0 starts and swings, 8/2/4/6 move. The tilt maps to those, so the cabinet does not care.",
+      "boot_keys": [
+        {
+          "wait": 4000,
+          "key": "v"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 7000,
+          "key": "kp0"
+        },
+        {
+          "wait": 2000,
+          "key": "kp0"
+        }
+      ],
+      "keys": {
+        "left": "kp4",
+        "right": "kp6",
+        "up": "kp8",
+        "down": "kp2",
+        "fire": "kp0",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1500,
+        "weave": [
+          "up",
+          "left",
+          "right"
+        ],
+        "weave_ms": 1700,
+        "weave_hold_ms": 200
+      }
+    },
+    {
+      "id": "spaceace",
+      "title": "Space Ace",
+      "engine": "jsdos",
+      "exodos": "Space Ace (1989)",
+      "bundle": "space-ace-1989.jsdos",
+      "catalog": [
+        "play",
+        "demo"
+      ],
+      "verified": "starts a game (Ace running, then game over); timing with tilt not yet tried",
+      "note": "Its 'Press Fire Button to Start' ignores Space, Enter, Ctrl and Alt: the keyboard fire button is numpad 0. The reel skips the press and shows the attract loop instead.",
+      "boot_keys": [
+        {
+          "wait": 4000,
+          "key": "v"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 7000,
+          "key": "kp0"
+        },
+        {
+          "wait": 2000,
+          "key": "kp0"
+        }
+      ],
+      "demo_keys": [
+        {
+          "wait": 4000,
+          "key": "v"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        }
+      ],
+      "keys": {
+        "left": "kp4",
+        "right": "kp6",
+        "up": "kp8",
+        "down": "kp2",
+        "fire": "kp0",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": false
+    },
+    {
+      "id": "spaceace2",
+      "title": "Space Ace II",
+      "engine": "jsdos",
+      "exodos": "Space Ace II - Borf's Revenge (1991)",
+      "bundle": "space-ace-ii-borf-s-revenge-1991.jsdos",
+      "catalog": [
+        "demo"
+      ],
+      "verified": "intro loop plays; the game itself stops at a copy-protection prompt",
+      "note": "Demo reel only: starting a game asks for a protection code from the manual. The intro before that is all cinema.",
+      "boot_keys": [
+        {
+          "wait": 4000,
+          "key": "v"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        }
+      ],
+      "demo_keys": [
+        {
+          "wait": 4000,
+          "key": "v"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        },
+        {
+          "wait": 1000,
+          "key": "n"
+        }
+      ],
+      "keys": {
+        "left": "kp4",
+        "right": "kp6",
+        "up": "kp8",
+        "down": "kp2",
+        "fire": "kp0",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": false
+    },
+    {
+      "id": "guyspy",
+      "title": "Guy Spy",
+      "engine": "jsdos",
+      "exodos": "Guy Spy and the Crystals of Armageddon (1992)",
+      "bundle": "guy-spy-and-the-crystals-of-armageddon-1992.jsdos",
+      "catalog": [
+        "demo"
+      ],
+      "verified": "title and credits loop; starting a game not tried yet",
+      "note": "A ReadySoft CD title. Its disc image mounts as D:, which needed the bundler to match the image's file-name case. Answers VGA, no sound, no joystick.",
+      "boot_keys": [
+        {
+          "wait": 11000,
+          "key": "3"
+        },
+        {
+          "wait": 2000,
+          "key": "1"
+        },
+        {
+          "wait": 2000,
+          "key": "n"
+        }
+      ],
+      "keys": {
+        "left": "kp4",
+        "right": "kp6",
+        "up": "kp8",
+        "down": "kp2",
+        "fire": "kp0",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": false
+    },
+    {
+      "id": "maddog",
+      "title": "Mad Dog McCree",
+      "engine": "jsdos",
+      "exodos": "Mad Dog McCree (1993)",
+      "bundle": "mad-dog-mccree-1993.jsdos",
+      "catalog": [
+        "demo"
+      ],
+      "verified": "attract sequence plays: title, saloon, shootout",
+      "note": "Full-motion video western on a CD image. It wants a light gun, so it lives in the demo reel, where its attract sequence runs by itself.",
+      "boot_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        }
+      ],
+      "keys": {},
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": false
+    },
+    {
+      "id": "braindead13",
+      "title": "Brain Dead 13",
+      "engine": "jsdos",
+      "exodos": "Brain Dead 13 (1995)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "animated intro plays",
+      "note": "ReadySoft's animated cartoon adventure, 456 MB of CD, run in place from eXoDOS.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "crimepatrol",
+      "title": "Crime Patrol",
+      "engine": "jsdos",
+      "exodos": "Crime Patrol (1994)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "attract sequence plays",
+      "note": "American Laser Games full-motion video on a CD image, run in place from eXoDOS. It wants a light gun, so it lives in the demo reel, where its attract sequence runs by itself.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "drugwars",
+      "title": "Drug Wars",
+      "engine": "jsdos",
+      "exodos": "Drug Wars (1994)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "attract sequence plays",
+      "note": "American Laser Games full-motion video on a CD image, run in place from eXoDOS. It wants a light gun, so it lives in the demo reel, where its attract sequence runs by itself.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "maddog2",
+      "title": "Mad Dog II",
+      "engine": "jsdos",
+      "exodos": "Mad Dog II - The Lost Gold (1994)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "attract sequence plays",
+      "note": "American Laser Games full-motion video on a CD image, run in place from eXoDOS. It wants a light gun, so it lives in the demo reel, where its attract sequence runs by itself.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "johnnyrock",
+      "title": "Who Shot Johnny Rock",
+      "engine": "jsdos",
+      "exodos": "Who Shot Johnny Rock (1994)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "attract sequence plays",
+      "note": "American Laser Games full-motion video on a CD image, run in place from eXoDOS. It wants a light gun, so it lives in the demo reel, where its attract sequence runs by itself.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "spacepirates",
+      "title": "Space Pirates",
+      "engine": "jsdos",
+      "exodos": "Space Pirates (1994)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "attract sequence plays",
+      "note": "American Laser Games full-motion video on a CD image, run in place from eXoDOS. It wants a light gun, so it lives in the demo reel, where its attract sequence runs by itself.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "justicieros",
+      "title": "Los Justicieros",
+      "engine": "jsdos",
+      "exodos": "Justicieros, Los (1996)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "intro and attract scenes play",
+      "note": "Spanish light-gun western in full-motion video, on a CD image run in place.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "rebelassault",
+      "title": "Rebel Assault",
+      "engine": "jsdos",
+      "exodos": "Star Wars - Rebel Assault (1993)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 55,
+      "verified": "intro plays",
+      "note": "LucasArts' CD-ROM showpiece: logo, X-wings, Vader, all from a 295 MB disc image run in place.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "fortboyard",
+      "title": "Fort Boyard",
+      "engine": "jsdos",
+      "exodos": "Fort Boyard - The Challenge (1995)",
+      "catalog": [
+        "demo"
+      ],
+      "demo_s": 30,
+      "verified": "intro plays, then a still menu",
+      "note": "Its intro, then its main menu, which needs a mouse. A short turn in the reel.",
+      "boot_keys": [],
+      "keys": {},
+      "demo_input": false
+    },
+    {
+      "id": "stunts",
+      "title": "Stunts",
+      "engine": "jsdos",
+      "exodos": "Stunts (1990)",
+      "bundle": "stunts-1990.jsdos",
+      "verified": "in-game: car on the track, answers the throttle",
+      "note": "Polygonal 3D driving with a track editor, in 1990. Lean to steer, lean forward to accelerate -- tilt fits this better than a keyboard ever did.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "double": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [
+          "up"
+        ],
+        "tap": [],
+        "weave": [
+          "left",
+          "right"
+        ],
+        "weave_ms": 3000,
+        "weave_hold_ms": 250
+      }
+    },
+    {
+      "id": "testdrive3",
+      "title": "Test Drive III",
+      "engine": "jsdos",
+      "exodos": "Test Drive III The Passion (1990)",
+      "bundle": "test-drive-iii-the-passion-1990.jsdos",
+      "verified": "in-game: driving, scenery scrolling past",
+      "note": "Full 3D open roads and a dashboard drawn in loving detail. That dashboard alone is more pixels than the ESP32 has memory for.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "double": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [
+          "up"
+        ],
+        "tap": [],
+        "weave": [
+          "left",
+          "right"
+        ],
+        "weave_ms": 3000,
+        "weave_hold_ms": 250
+      }
+    },
+    {
+      "id": "stuntdriver",
+      "title": "Stunt Driver",
+      "engine": "jsdos",
+      "exodos": "Stunt Driver (1990)",
+      "bundle": "stunt-driver-1990.jsdos",
+      "verified": "in-game: on the course under throttle",
+      "note": "Spectrum HoloByte's stunt course: loops, jumps and a chase camera. Steering and throttle are the whole game.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "double": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [
+          "up"
+        ],
+        "tap": [],
+        "weave": [
+          "left",
+          "right"
+        ],
+        "weave_ms": 3000,
+        "weave_hold_ms": 250
+      }
+    },
+    {
+      "id": "indy500",
+      "title": "Indianapolis 500",
+      "engine": "jsdos",
+      "exodos": "Indianapolis 500 The Simulation (1989)",
+      "bundle": "indianapolis-500-the-simulation-1989.jsdos",
+      "verified": "in-game: out of the pits, cockpit view",
+      "note": "Papyrus's simulation, the start of the lineage that ends at iRacing. It opens in an attract loop that says PRESS ESCAPE TO DRIVE, and the menu behind it already sits on PRACTICE -- so the cabinet never reads a menu.",
+      "boot_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        },
+        {
+          "wait": 3500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "esc"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "double": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [
+          "up"
+        ],
+        "tap": [],
+        "weave": [
+          "left",
+          "right"
+        ],
+        "weave_ms": 3000,
+        "weave_hold_ms": 250
+      }
+    },
+    {
+      "id": "skyroads",
+      "title": "SkyRoads",
+      "engine": "jsdos",
+      "exodos": "SkyRoads (1993)",
+      "bundle": "skyroads-1993.jsdos",
+      "verified": "in-game: on the track and accelerating",
+      "note": "Drive and jump along a ribbon of road in space. Steer with tilt, jump with a tap, nothing held -- the closest thing to a native fit for this cabinet, and the most legible title in the library at 128x128.",
+      "boot_keys": [
+        {
+          "wait": 4000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "space"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "space"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "double": "enter",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [
+          "up"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1800,
+        "weave": [
+          "left",
+          "right"
+        ],
+        "weave_ms": 2000,
+        "weave_hold_ms": 200
+      }
+    },
+    {
+      "id": "f15",
+      "title": "F-15 Strike Eagle II",
+      "engine": "jsdos",
+      "exodos": "F-15 Strike Eagle II (Deluxe Edition) (1992)",
+      "bundle": "f-15-strike-eagle-ii-deluxe-edition-1992.jsdos",
+      "verified": "in-game: airborne, HUD live, answers pitch",
+      "note": "MicroProse's flight sim, with a full instrument panel and a 3D world underneath it. Tilt is the stick, which is what a stick wants to be.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "double": "enter",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 900,
+        "weave": [
+          "left",
+          "right",
+          "down"
+        ],
+        "weave_ms": 2000,
+        "weave_hold_ms": 300
+      }
+    },
+    {
+      "id": "wolf3d",
+      "title": "Wolfenstein 3D",
+      "engine": "jsdos",
+      "exodos": "Wolfenstein 3D (1992)",
+      "bundle": "wolfenstein-3d-1992.jsdos",
+      "verified": "in-game: walking a corridor, doors opening",
+      "note": "The one that invented the genre. Tilt turns, a tap fires, a double tap opens doors.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "run": "leftshift",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 180
+      }
+    },
+    {
+      "id": "blakestone",
+      "title": "Blake Stone",
+      "engine": "jsdos",
+      "exodos": "Blake Stone - Aliens of Gold (1993)",
+      "bundle": "blake-stone-aliens-of-gold-1993.jsdos",
+      "verified": "in-game: corridor, enemy met, taking damage",
+      "note": "The Wolfenstein engine with a science-fiction skin, informants to talk to and a floor map. Walks and shoots on the same three controls.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "run": "leftshift",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 180
+      }
+    },
+    {
+      "id": "catacomb3d",
+      "title": "Catacomb 3-D",
+      "engine": "jsdos",
+      "exodos": "Catacomb 3-D (1992)",
+      "bundle": "catacomb-3-d-1992.jsdos",
+      "verified": "in-game: dungeon corridor, status bar live",
+      "note": "Carmack's first texture-mapped first-person engine, months before Wolfenstein. Throwing fireballs down a dungeon corridor in 1992.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "run": "leftshift",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 180
+      }
+    },
+    {
+      "id": "heretic",
+      "title": "Heretic",
+      "engine": "jsdos",
+      "exodos": "Heretic (1994)",
+      "bundle": "heretic-1994.jsdos",
+      "verified": "in-game: walking a castle, full HUD",
+      "note": "The DOOM engine with look-up, flight and an inventory. Bigger and prettier than anything that fits in ESP32 flash, on a 0.85in screen.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "run": "leftshift",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 180
+      }
+    },
+    {
+      "id": "rott",
+      "title": "Rise of the Triad",
+      "engine": "jsdos",
+      "exodos": "Rise of the Triad - The Hunt Begins (Deluxe Edition) (1995)",
+      "bundle": "rise-of-the-triad-the-hunt-begins-deluxe-edition-1995.jsdos",
+      "verified": "in-game: outdoors, weapon drawn, moving",
+      "note": "Wolfenstein's engine pushed past breaking point: jump pads, tilting floors and absurd weapons.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "run": "leftshift",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 180
+      }
+    },
+    {
+      "id": "stryker",
+      "title": "Major Stryker",
+      "engine": "jsdos",
+      "exodos": "Major Stryker (1993)",
+      "bundle": "major-stryker-1993.jsdos",
+      "verified": "in-game: flying the level, firing",
+      "note": "Apogee's horizontal shooter: parallax starfields and a screen full of sprites. Tilt flies, the button shoots.",
+      "boot_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        },
+        {
+          "wait": 3500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 3500,
+          "key": "space"
+        },
+        {
+          "wait": 3000,
+          "key": "space"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "space"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 550,
+        "weave": [
+          "up",
+          "down"
+        ],
+        "weave_ms": 1200,
+        "weave_hold_ms": 500
+      }
+    },
+    {
+      "id": "tyrian",
+      "title": "Tyrian",
+      "engine": "jsdos",
+      "exodos": "Tyrian (1995)",
+      "bundle": "tyrian-1995.jsdos",
+      "verified": "in-game: level scrolling, ship under control",
+      "note": "One of the best-looking shooters on DOS. Its Game Menu opens on the Data reader, so the sequence backs out of that and walks down to Play Next Level -- exactly the select-and-play the cabinet needs.",
+      "boot_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        },
+        {
+          "wait": 3500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "esc"
+        },
+        {
+          "wait": 3000,
+          "key": "down"
+        },
+        {
+          "wait": 2000,
+          "key": "down"
+        },
+        {
+          "wait": 2000,
+          "key": "down"
+        },
+        {
+          "wait": 2000,
+          "key": "down"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        },
+        {
+          "wait": 3000,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 550,
+        "weave": [
+          "up",
+          "down"
+        ],
+        "weave_ms": 1200,
+        "weave_hold_ms": 500
+      }
+    },
+    {
+      "id": "duke1",
+      "title": "Duke Nukem",
+      "engine": "jsdos",
+      "exodos": "Duke Nukem - Episode 1 - Shrapnel City (1991)",
+      "bundle": "duke-nukem-episode-1-shrapnel-city-1991.jsdos",
+      "verified": "in-game: running and jumping through the level",
+      "note": "Before the third dimension: EGA, sixteen colours, and a jump that lands where you meant it to. Tap jumps, double tap shoots.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "leftalt",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "keen4",
+      "title": "Commander Keen 4",
+      "engine": "jsdos",
+      "exodos": "Commander Keen 4 - Secret of the Oracle (1991)",
+      "bundle": "commander-keen-4-secret-of-the-oracle-1991.jsdos",
+      "verified": "in-game: walking the world map",
+      "note": "Smooth-scrolling EGA platforming that PCs were not supposed to manage, plus a world map to wander. Tap jumps, double tap pogos.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "leftalt",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "cosmo",
+      "title": "Cosmo's Cosmic Adventure",
+      "engine": "jsdos",
+      "exodos": "Cosmo's Cosmic Adventure - Forbidden Planet (1992)",
+      "bundle": "cosmo-s-cosmic-adventure-forbidden-planet-1992.jsdos",
+      "verified": "in-game: walking the level, scenery scrolling",
+      "note": "Cosmo sticks to walls with his suction-cup hands. One button is the whole game, which is precisely this cabinet's budget.",
+      "boot_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        },
+        {
+          "wait": 3500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "jill",
+      "title": "Jill of the Jungle",
+      "engine": "jsdos",
+      "exodos": "Jill of the Jungle (1992)",
+      "bundle": "jill-of-the-jungle-1992.jsdos",
+      "verified": "in-game: Jill walking the level",
+      "note": "Epic's first platformer, and the one that put them on the map. Runs, jumps and throws knives on three controls.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "leftalt",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "crystalcaves",
+      "title": "Crystal Caves",
+      "engine": "jsdos",
+      "exodos": "Crystal Caves (1991)",
+      "bundle": "crystal-caves-1991.jsdos",
+      "verified": "in-game: in the cave, moving",
+      "note": "Mine crystals, avoid everything else. Compact, readable and fast, which matters a lot at 128x128.",
+      "boot_keys": [
+        {
+          "wait": 3500,
+          "key": "1"
+        },
+        {
+          "wait": 3500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "leftalt",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "biomenace",
+      "title": "Bio Menace",
+      "engine": "jsdos",
+      "exodos": "Bio Menace (1993)",
+      "bundle": "bio-menace-1993.jsdos",
+      "verified": "in-game: running the level",
+      "note": "Apogee's answer to the console run-and-guns, on the Keen engine with a gun bolted on.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "leftalt",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "hocus",
+      "title": "Hocus Pocus",
+      "engine": "jsdos",
+      "exodos": "Hocus Pocus (1994)",
+      "bundle": "hocus-pocus-1994.jsdos",
+      "verified": "in-game: moving through the level",
+      "note": "A wizard, a lot of VGA colour, and levels built out of floating brick. One of the better-looking shareware platformers.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftctrl",
+        "double": "space",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "prehistorik2",
+      "title": "Prehistorik 2",
+      "engine": "jsdos",
+      "exodos": "Prehistorik 2 (1993)",
+      "bundle": "prehistorik-2-1993.jsdos",
+      "verified": "in-game: walking the level, club in hand",
+      "note": "Titus at their most charming: a caveman with a club, hand-drawn and hugely colourful.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "space",
+        "double": "leftctrl",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "pop",
+      "title": "Prince of Persia",
+      "engine": "jsdos",
+      "exodos": "Prince of Persia (1990)",
+      "bundle": "prince-of-persia-1990.jsdos",
+      "verified": "in-game: in the dungeon, under control",
+      "note": "Rotoscoped animation in 1990: every step, jump and stumble traced from film. Still the most convincing movement of its decade.",
+      "boot_keys": [
+        {
+          "wait": 2500,
+          "key": "1"
+        },
+        {
+          "wait": 2500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        },
+        {
+          "wait": 1500,
+          "key": "enter"
+        }
+      ],
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "leftshift",
+        "double": "space",
+        "start": "enter",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 190
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    },
+    {
+      "id": "doom",
+      "title": "DOOM",
+      "engine": "doom",
+      "license": "shareware",
+      "note": "Native doomgeneric, and the only profile that knows its game's state: the button means ENTER in menus, USE when dead, FIRE in play.",
+      "args": {
+        "warp": "1 1",
+        "skill": 3
+      }
+    },
+    {
+      "id": "digger",
+      "title": "Digger",
+      "engine": "jsdos",
+      "license": "freeware",
+      "bundle": "digger.jsdos",
+      "fetch": "https://v8.js-dos.com/bundles/digger.jsdos",
+      "note": "Windmill Software released it as freeware in 1998, and js-dos hosts it. Four directions and one button is the entire game, so it is the safest thing here and the one that proves the pipeline.",
+      "keys": {
+        "left": "left",
+        "right": "right",
+        "up": "up",
+        "down": "down",
+        "fire": "f1",
+        "start": "f1",
+        "double": "space",
+        "menu": "esc"
+      },
+      "controls": {
+        "deadzone": 200
+      },
+      "demo_input": {
+        "hold": [
+          "right"
+        ],
+        "tap": [
+          "fire"
+        ],
+        "tap_ms": 1400,
+        "weave": []
+      }
+    }
+  ]
+}
