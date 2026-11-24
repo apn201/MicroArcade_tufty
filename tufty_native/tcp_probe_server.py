@@ -26,6 +26,7 @@ ENC_XRGB = 2
 ENC_DEFLATE_XRGB = 3
 ENC_XRGB_TILES = 4
 TILE_SIZE = 20
+_TILE_BACKGROUNDS = {}
 
 
 def profile_label(profile):
@@ -47,14 +48,20 @@ def recv_exact(sock, size):
 
 def make_tile_image(width, height, sequence):
     """Static detailed scene plus one moving object for dirty-tile testing."""
-    image = make_image(width, height, 0)
-    # `make_image` adds its own moving circle. Paint a fixed background over
-    # that location, then draw exactly one moving object. The changed tiles
-    # therefore model menus and 2D games rather than full-motion video.
     from PIL import ImageDraw
+    key = (width, height)
+    base = _TILE_BACKGROUNDS.get(key)
+    if base is None:
+        base = make_image(width, height, 0)
+        # `make_image` adds a circle. Paint a fixed background over it once;
+        # copying this finished backdrop is C-level and avoids regenerating
+        # 19,200 pixels for every tiny tile update.
+        draw = ImageDraw.Draw(base)
+        draw.rectangle((0, height // 2 - 24, width - 1, height // 2 + 24),
+                       fill=(60, 80, 115))
+        _TILE_BACKGROUNDS[key] = base
+    image = base.copy()
     draw = ImageDraw.Draw(image)
-    draw.rectangle((0, height // 2 - 24, width - 1, height // 2 + 24),
-                   fill=(60, 80, 115))
     radius = 12
     cx = 16 + (sequence * 3) % max(1, width - 32)
     cy = height // 2
@@ -93,7 +100,7 @@ def changed_tile_payload(previous, current, width, height, tile=TILE_SIZE):
 
 
 class ProbeServer:
-    def __init__(self, host, port, width, height, fps, profiles, profile_seconds):
+    def __init__(self, host, port, width, height, fps, profiles, profile_seconds, window):
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.listener.bind((host, port))
@@ -102,6 +109,7 @@ class ProbeServer:
         self.period = 1.0 / fps
         self.profiles = profiles
         self.profile_seconds = profile_seconds
+        self.window = window
 
     def serve_client(self, client, address):
         client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -117,60 +125,18 @@ class ProbeServer:
         decode_sum = blit_sum = present_sum = 0
         reference = None
         profile_started = time.monotonic()
+        next_frame = profile_started
+        pending = {}
         print("profile %s for %ds" % (profile_label(self.profiles[profile_index]), self.profile_seconds))
         while True:
-            started = time.monotonic()
-            sequence = (sequence + 1) & 0xffff
-            encoding, frame_width, frame_height, quality = self.profiles[profile_index]
-            source_raw = None
-            if encoding == ENC_JPEG:
-                payload = make_jpeg(frame_width, frame_height, quality, sequence)
-            else:
-                image = (make_tile_image(frame_width, frame_height, sequence)
-                         if encoding == ENC_XRGB_TILES else
-                         make_image(frame_width, frame_height, sequence))
-                source_raw = image.tobytes("raw", "RGBX")
-                if encoding == ENC_DEFLATE_XRGB:
-                    payload = zlib.compress(source_raw, 1)
-                elif encoding == ENC_XRGB_TILES and reference is not None:
-                    payload = changed_tile_payload(reference, source_raw, frame_width, frame_height)
-                else:
-                    # First tile frame is a full keyframe; all following
-                    # frames are rectangle updates against this reference.
-                    encoding = ENC_XRGB
-                    payload = source_raw
-            client.sendall(FRAME + struct.pack("<BHHHI", encoding, sequence, frame_width,
-                                               frame_height, len(payload)) + payload)
-            bytes_sent += len(payload)
-
-            # The stream contains compact ACK and input records.  Inputs can
-            # precede an ACK; only the matching ACK advances video.
-            while True:
-                kind = recv_exact(client, 1)[0]
-                if kind == ACK:
-                    frame_id, decode_us, blit_us, present_us = struct.unpack(
-                        "<HIII", recv_exact(client, 14))
-                    if frame_id == sequence:
-                        decode_sum += decode_us
-                        blit_sum += blit_us
-                        present_sum += present_us
-                        break
-                elif kind == INPUT:
-                    _seq, buttons = struct.unpack("<IH", recv_exact(client, 6))
-                    inputs += 1
-                    if buttons:
-                        print("input %04x" % buttons)
-                else:
-                    raise ValueError("unknown client record %d" % kind)
-
-            completed += 1
-            if source_raw is not None:
-                reference = source_raw
             now = time.monotonic()
-            if now - profile_started >= self.profile_seconds:
+            # Do not mix references from two profiles.  TCP guarantees that
+            # every sent tile arrives in order, but a profile boundary still
+            # waits for its small in-flight window to retire.
+            if now - profile_started >= self.profile_seconds and not pending:
                 elapsed = now - profile_started
                 print("profile %s: delivered %.1f fps %.1f kB/s frame %.1f kB client decode/blit/present %.1f/%.1f/%.1fms inputs %d" %
-                      (profile_label((encoding, frame_width, frame_height, quality)),
+                      (profile_label(self.profiles[profile_index]),
                        completed / elapsed, bytes_sent / 1024.0 / elapsed,
                        bytes_sent / 1024.0 / completed,
                        decode_sum / 1000.0 / completed,
@@ -181,11 +147,67 @@ class ProbeServer:
                 profile_index = (profile_index + 1) % len(self.profiles)
                 reference = None
                 profile_started = now
+                next_frame = now
                 print("profile %s for %ds" %
                       (profile_label(self.profiles[profile_index]), self.profile_seconds))
-            remaining = self.period - (time.monotonic() - started)
-            if remaining > 0:
-                time.sleep(remaining)
+
+            # A two-frame window hides the TCP round trip behind the badge's
+            # 12ms presentation.  It is deliberately bounded: an occasional
+            # slow badge can never accumulate seconds of obsolete video.
+            if len(pending) < self.window and now >= next_frame:
+                sequence = (sequence + 1) & 0xffff
+                encoding, frame_width, frame_height, quality = self.profiles[profile_index]
+                source_raw = None
+                if encoding == ENC_JPEG:
+                    payload = make_jpeg(frame_width, frame_height, quality, sequence)
+                else:
+                    image = (make_tile_image(frame_width, frame_height, sequence)
+                             if encoding == ENC_XRGB_TILES else
+                             make_image(frame_width, frame_height, sequence))
+                    source_raw = image.tobytes("raw", "RGBX")
+                    if encoding == ENC_DEFLATE_XRGB:
+                        payload = zlib.compress(source_raw, 1)
+                    elif encoding == ENC_XRGB_TILES and reference is not None:
+                        payload = changed_tile_payload(reference, source_raw, frame_width, frame_height)
+                    else:
+                        encoding = ENC_XRGB       # first tile keyframe
+                        payload = source_raw
+                    # TCP is ordered, so the next tile update may reference
+                    # this one even before its ACK reaches the PC.
+                    reference = source_raw
+                client.sendall(FRAME + struct.pack("<BHHHI", encoding, sequence, frame_width,
+                                                   frame_height, len(payload)) + payload)
+                pending[sequence] = True
+                bytes_sent += len(payload)
+                next_frame += self.period
+                if next_frame < now:
+                    next_frame = now + self.period
+                continue
+
+            # The client sends compact input records as well as frame ACKs.
+            # The timeout is only the next scheduled send; it never blocks a
+            # ready acknowledgement behind a fixed sleep.
+            timeout = 0.05 if len(pending) >= self.window else max(0.001, next_frame - now)
+            client.settimeout(timeout)
+            try:
+                kind = recv_exact(client, 1)[0]
+            except socket.timeout:
+                continue
+            if kind == ACK:
+                frame_id, decode_us, blit_us, present_us = struct.unpack("<HIII", recv_exact(client, 14))
+                if frame_id in pending:
+                    del pending[frame_id]
+                    completed += 1
+                    decode_sum += decode_us
+                    blit_sum += blit_us
+                    present_sum += present_us
+            elif kind == INPUT:
+                _seq, buttons = struct.unpack("<IH", recv_exact(client, 6))
+                inputs += 1
+                if buttons:
+                    print("input %04x" % buttons)
+            else:
+                raise ValueError("unknown client record %d" % kind)
 
     def run(self):
         host, port = self.listener.getsockname()
@@ -216,6 +238,8 @@ def main():
                     help="comma-separated jpeg:size@quality, raw:size, zlib:size or tiles:size tests")
     ap.add_argument("--profile-seconds", type=int, default=12,
                     help="seconds to measure each quality profile")
+    ap.add_argument("--window", type=int, default=2,
+                    help="maximum reliable frames in flight (default: 2)")
     args = ap.parse_args()
     width, height = (int(n) for n in args.size.lower().split("x", 1))
     qualities = [int(value) for value in args.qualities.split(",") if value.strip()]
@@ -241,8 +265,10 @@ def main():
            or (encoding == ENC_JPEG and (quality < 1 or quality > 95))
            for encoding, frame_width, frame_height, quality in profiles):
         ap.error("profiles must fit the canvas and use JPEG quality 1..95")
+    if args.window < 1 or args.window > 4:
+        ap.error("window must be in range 1..4")
     ProbeServer(args.host, args.port, width, height, args.fps, profiles,
-                args.profile_seconds).run()
+                args.profile_seconds, args.window).run()
 
 
 if __name__ == "__main__":
