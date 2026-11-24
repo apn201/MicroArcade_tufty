@@ -1,45 +1,36 @@
 """Tufty-native JPEG transport and performance probe.
 
-Requires Badgeware 3.1.1+; its image loader decodes JPEG in native code.  No
-pixel conversion loop runs in Python and no M5/Atom protocol is imported.
+This follows Badgeware's documented networking contract: non-blocking
+connect/write/readinto steps, plus wifi.connect and badge.poll on every turn.
+It deliberately has no Atom/M5 compatibility code.
 """
 
+import errno
 import gc
-import network
 import socket
 import struct
 import time
+import wifi
 
 try:
     import settings
 except ImportError:
     raise SystemExit("copy settings.example.py to settings.py")
 
-try:
-    import secrets
-except ImportError:
-    raise SystemExit("edit the badge-wide secrets.py for Wi-Fi")
-
 
 HELLO = b"TVNC"
 HELLO_ACK = b"TVNA"
 VERSION = 1
-FRAME_HEADER = 13
+FRAME_HEADER_SIZE = 13
+HELLO_ACK_SIZE = 9
 MAX_JPEG = 96 * 1024
+RETRY_MS = 1500
 
 BTN_B = 1 << 0
 BTN_A = 1 << 1
 BTN_UP = 1 << 2
 BTN_DOWN = 1 << 3
 BTN_C = 1 << 4
-
-
-def ticks_ms():
-    return time.ticks_ms()
-
-
-def ticks_us():
-    return time.ticks_us()
 
 
 class Probe:
@@ -49,144 +40,213 @@ class Probe:
         if (screen.width, screen.height) != (320, 240):
             raise RuntimeError("Tufty HIRES mode is unavailable")
         self.sock = None
-        self.rx = bytearray(MAX_JPEG)
-        self.header = bytearray(FRAME_HEADER)
-        self.input_seq = 0
-        self.last_input = 0
-        self.frames = 0
-        self.rx_bytes = 0
-        self.decode_us = 0
-        self.blit_us = 0
-        self.present_us = 0
-        self.stats_at = ticks_ms()
+        self.phase = "wifi"
+        self.retry_at = 0
+        self.tx = None
+        self.tx_pos = 0
+        self.header = bytearray(FRAME_HEADER_SIZE)
+        self.header_pos = 0
+        self.payload = bytearray(MAX_JPEG)
+        self.payload_pos = self.payload_len = 0
+        self.input_seq = self.last_input = 0
+        self.frames = self.rx_bytes = 0
+        self.decode_us = self.blit_us = self.present_us = 0
+        self.stats_at = time.ticks_ms()
+        self.last_status = None
+
+    @staticmethod
+    def now():
+        return time.ticks_ms()
 
     def status(self, title, detail=""):
+        message = (title, detail)
+        if message == self.last_status:
+            return
+        self.last_status = message
         screen.pen = color.rgb(0, 0, 0)
         screen.clear()
         screen.pen = color.rgb(255, 180, 48)
         screen.text(title, 12, 92)
         if detail:
             screen.pen = color.rgb(190, 210, 235)
-            screen.text(detail, 12, 112)
+            screen.text(detail[:34], 12, 112)
         display.update()
         print(title, detail)
 
-    def wifi(self):
-        ssid = getattr(secrets, "WIFI_SSID", "")
-        password = getattr(secrets, "WIFI_PASSWORD", "")
-        if not ssid:
-            raise RuntimeError("Wi-Fi is not configured in /secrets.py")
-        wlan = network.WLAN(network.STA_IF)
-        wlan.active(True)
-        if not wlan.isconnected():
-            self.status("TUFTY PROBE", "Wi-Fi " + ssid[:24])
-            wlan.connect(ssid, password)
-            deadline = ticks_ms() + getattr(settings, "WIFI_TIMEOUT_MS", 20000)
-            while not wlan.isconnected() and time.ticks_diff(deadline, ticks_ms()) > 0:
-                time.sleep_ms(100)
-        if not wlan.isconnected():
-            raise RuntimeError("Wi-Fi connection failed")
-        print("wifi", wlan.ifconfig())
-
-    def recv_exact(self, target, length):
-        offset = 0
-        view = memoryview(target)
-        while offset < length:
+    def close(self, why):
+        if self.sock:
             try:
-                n = self.sock.recv_into(view[offset:length])
-            except AttributeError:
-                data = self.sock.recv(length - offset)
-                n = len(data)
-                if n:
-                    view[offset:offset + n] = data
-            if not n:
-                raise OSError("server closed connection")
-            offset += n
-        return offset
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock = None
+        self.tx = None
+        self.header_pos = self.payload_pos = self.payload_len = 0
+        self.phase = "retry"
+        self.retry_at = time.ticks_add(self.now(), RETRY_MS)
+        self.status("TUFTY PROBE", why)
+        print("link:", why)
 
-    def connect(self):
-        self.status("TUFTY PROBE", "connecting")
-        addr = socket.getaddrinfo(settings.SERVER_HOST, settings.SERVER_PORT)[0][-1]
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.connect(addr)
-        self.sock.send(HELLO + bytes((VERSION,)) + struct.pack("<HH", 320, 240))
-        hello = bytearray(9)
-        self.recv_exact(hello, 9)
-        if hello[:4] != HELLO_ACK or hello[4] != VERSION:
-            raise RuntimeError("server protocol mismatch")
-        width, height = struct.unpack_from("<HH", hello, 5)
-        if (width, height) != (320, 240):
-            raise RuntimeError("server must be 320x240")
-        self.status("TUFTY PROBE", "native JPEG stream")
-        print("connected %dx%d, raw=%d bytes" % (width, height, len(screen.raw)))
+    def start_socket(self):
+        try:
+            info = socket.getaddrinfo(settings.SERVER_HOST, settings.SERVER_PORT,
+                                      0, socket.SOCK_STREAM)[0]
+            family, sock_type, protocol, _name, address = info
+            sock = socket.socket(family, sock_type, protocol)
+            sock.setblocking(False)
+            try:
+                sock.connect(address)
+            except OSError as exc:
+                # This is the normal result for Badgeware non-blocking TCP.
+                if exc.errno != errno.EINPROGRESS:
+                    sock.close()
+                    raise
+            self.sock = sock
+            self.phase = "hello_write"
+            self.tx = HELLO + bytes((VERSION,)) + struct.pack("<HH", 320, 240)
+            self.tx_pos = 0
+            self.status("TUFTY PROBE", "opening stream")
+        except OSError as exc:
+            self.close("connect errno %s" % getattr(exc, "errno", "?"))
+
+    def write_step(self):
+        if self.tx is None:
+            return True
+        try:
+            count = self.sock.write(memoryview(self.tx)[self.tx_pos:])
+        except OSError as exc:
+            self.close("write errno %s" % getattr(exc, "errno", "?"))
+            return False
+        if count:
+            self.tx_pos += count
+            if self.tx_pos >= len(self.tx):
+                self.tx = None
+                self.tx_pos = 0
+                return True
+        return False
+
+    def read_step(self, target, used, wanted):
+        try:
+            count = self.sock.readinto(memoryview(target)[used:wanted], wanted - used)
+        except OSError as exc:
+            self.close("read errno %s" % getattr(exc, "errno", "?"))
+            return None
+        if count is None:
+            return used
+        if count == 0:
+            self.close("server closed")
+            return None
+        return used + count
 
     def buttons(self):
-        badge.poll()
         result = 0
-        if badge.held(BUTTON_B):
-            result |= BTN_B
-        if badge.held(BUTTON_A):
-            result |= BTN_A
-        if badge.held(BUTTON_UP):
-            result |= BTN_UP
-        if badge.held(BUTTON_DOWN):
-            result |= BTN_DOWN
-        if badge.held(BUTTON_C):
-            result |= BTN_C
+        if badge.held(BUTTON_B): result |= BTN_B
+        if badge.held(BUTTON_A): result |= BTN_A
+        if badge.held(BUTTON_UP): result |= BTN_UP
+        if badge.held(BUTTON_DOWN): result |= BTN_DOWN
+        if badge.held(BUTTON_C): result |= BTN_C
         return result
 
-    def send_input(self, force=False):
-        now = ticks_ms()
-        if not force and time.ticks_diff(now, self.last_input) < getattr(settings, "INPUT_PERIOD_MS", 33):
+    def queue_input(self):
+        if self.tx is not None:
+            return
+        now = self.now()
+        if time.ticks_diff(now, self.last_input) < getattr(settings, "INPUT_PERIOD_MS", 33):
             return
         self.last_input = now
         self.input_seq += 1
-        self.sock.send(struct.pack("<cIH", b"I", self.input_seq, self.buttons()))
+        self.tx = struct.pack("<cIH", b"I", self.input_seq, self.buttons())
+        self.tx_pos = 0
 
-    def present_frame(self, jpeg_len):
-        t0 = ticks_us()
-        # Badgeware 3.1.1 decodes this in C; bytes() is intentionally the
-        # documented memory-buffer input accepted by image.load.
-        decoded = image.load(bytes(memoryview(self.rx)[:jpeg_len]))
-        t1 = ticks_us()
+    def show_frame(self):
+        t0 = time.ticks_us()
+        decoded = image.load(bytes(memoryview(self.payload)[:self.payload_len]))
+        t1 = time.ticks_us()
         screen.blit(decoded, vec2(0, 0))
-        t2 = ticks_us()
+        t2 = time.ticks_us()
         display.update()
-        t3 = ticks_us()
+        t3 = time.ticks_us()
         self.decode_us += time.ticks_diff(t1, t0)
         self.blit_us += time.ticks_diff(t2, t1)
         self.present_us += time.ticks_diff(t3, t2)
         self.frames += 1
-        self.rx_bytes += jpeg_len
+        self.rx_bytes += self.payload_len
+        self.payload_pos = self.payload_len = 0
+        self.phase = "frame_header"
+        self.queue_input()
+
+    def stream_step(self):
+        if self.phase == "hello_write":
+            if self.write_step():
+                self.phase = "hello_read"
+        elif self.phase == "hello_read":
+            self.header_pos = self.read_step(self.header, self.header_pos, HELLO_ACK_SIZE)
+            if self.header_pos == HELLO_ACK_SIZE:
+                if self.header[:4] != HELLO_ACK or self.header[4] != VERSION:
+                    self.close("server protocol mismatch")
+                    return
+                width, height = struct.unpack_from("<HH", self.header, 5)
+                if (width, height) != (320, 240):
+                    self.close("server is not 320x240")
+                    return
+                self.header_pos = 0
+                self.phase = "frame_header"
+                self.status("TUFTY PROBE", "native JPEG stream")
+                print("connected 320x240 raw=%d" % len(screen.raw))
+        elif self.phase == "frame_header":
+            self.header_pos = self.read_step(self.header, self.header_pos, FRAME_HEADER_SIZE)
+            if self.header_pos == FRAME_HEADER_SIZE:
+                kind, _seq, width, height, length = struct.unpack("<cIHHI", self.header)
+                if kind != b"F" or (width, height) != (320, 240) or not length or length > len(self.payload):
+                    self.close("invalid frame header")
+                    return
+                self.header_pos = self.payload_pos = 0
+                self.payload_len = length
+                self.phase = "frame_payload"
+        elif self.phase == "frame_payload":
+            self.payload_pos = self.read_step(self.payload, self.payload_pos, self.payload_len)
+            if self.payload_pos == self.payload_len:
+                try:
+                    self.show_frame()
+                except Exception as exc:
+                    self.close("JPEG/blit %s" % str(exc)[:18])
 
     def report(self):
-        now = ticks_ms()
+        now = self.now()
         elapsed = time.ticks_diff(now, self.stats_at) / 1000.0
-        if not elapsed or not self.frames:
-            return
-        print("probe: %.1f fps %.1f kB/frame decode %.1fms blit %.1fms present %.1fms heap %dk" % (
-            self.frames / elapsed, self.rx_bytes / 1024.0 / self.frames,
-            self.decode_us / 1000.0 / self.frames,
-            self.blit_us / 1000.0 / self.frames,
-            self.present_us / 1000.0 / self.frames,
-            gc.mem_free() // 1024))
+        if elapsed and self.frames:
+            print("probe: %.1f fps %.1f kB/frame decode %.1fms blit %.1fms present %.1fms heap %dk" % (
+                self.frames / elapsed, self.rx_bytes / 1024.0 / self.frames,
+                self.decode_us / 1000.0 / self.frames,
+                self.blit_us / 1000.0 / self.frames,
+                self.present_us / 1000.0 / self.frames, gc.mem_free() // 1024))
         self.frames = self.rx_bytes = self.decode_us = self.blit_us = self.present_us = 0
         self.stats_at = now
         gc.collect()
 
     def run(self):
-        self.wifi()
-        self.connect()
+        self.status("TUFTY PROBE", "starting")
+        print("firmware", __import__("os").uname())
         while True:
-            self.recv_exact(self.header, FRAME_HEADER)
-            kind, _sequence, width, height, jpeg_len = struct.unpack("<cIHHI", self.header)
-            if kind != b"F" or (width, height) != (320, 240) or jpeg_len > len(self.rx):
-                raise RuntimeError("invalid frame")
-            self.recv_exact(self.rx, jpeg_len)
-            self.present_frame(jpeg_len)
-            self.send_input(True)
-            if getattr(settings, "DEBUG", True) and time.ticks_diff(ticks_ms(), self.stats_at) >= 5000:
+            badge.poll()
+            if self.phase == "wifi":
+                if wifi.connect():
+                    print("wifi", wifi.ip())
+                    self.phase = "connect"
+                    self.status("TUFTY PROBE", "Wi-Fi connected")
+            elif self.phase == "connect":
+                self.start_socket()
+            elif self.phase == "retry":
+                if time.ticks_diff(self.now(), self.retry_at) >= 0:
+                    self.phase = "connect"
+            else:
+                self.stream_step()
+                self.queue_input()
+                if self.tx is not None:
+                    self.write_step()
+            if getattr(settings, "DEBUG", True) and time.ticks_diff(self.now(), self.stats_at) >= 5000:
                 self.report()
+            time.sleep_ms(1)
 
 
 Probe().run()
