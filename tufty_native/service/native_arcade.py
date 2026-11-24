@@ -109,6 +109,10 @@ class NativeArcadeServer:
         self.client = None
         self.handshaken = False
         self.rx = bytearray()
+        # At most one record waits in user space. Blocking sendall() on a
+        # 75kB keyframe starves both source polling and button handling.
+        self.tx = bytearray()
+        self.tx_at = 0
         self.latest = None
         self.state = P.STATE_MENU
         self.scaler = None
@@ -163,6 +167,8 @@ class NativeArcadeServer:
         self.client = None
         self.handshaken = False
         self.rx = bytearray()
+        self.tx = bytearray()
+        self.tx_at = 0
         self.force_keyframe()
         self.release_keys()
         self.source.set_raw_input(0, (0, 0, 0))
@@ -181,19 +187,32 @@ class NativeArcadeServer:
         self.handshaken = False
         self.client_address = address
         self.rx = bytearray()
+        self.tx = bytearray()
+        self.tx_at = 0
         self.force_keyframe()
         print("client %s:%d opening" % address)
 
-    def send(self, data):
+    def queue_packet(self, data):
+        self.tx.extend(data)
+
+    def pump_tx(self):
+        """Drain queued TCP bytes without blocking the game loop."""
+        if self.client is None or not self.tx:
+            return
         try:
-            self.client.setblocking(True)
-            self.client.settimeout(1.0)
-            self.client.sendall(data)
-            self.client.setblocking(False)
-            return True
+            count = self.client.send(memoryview(self.tx)[self.tx_at:])
+        except (BlockingIOError, InterruptedError):
+            return
         except OSError as exc:
             self.close_client("write %s" % getattr(exc, "errno", "?"))
-            return False
+            return
+        if not count:
+            self.close_client("write closed")
+            return
+        self.tx_at += count
+        if self.tx_at >= len(self.tx):
+            self.tx = bytearray()
+            self.tx_at = 0
 
     def process_hello(self):
         if len(self.rx) < 9:
@@ -207,8 +226,7 @@ class NativeArcadeServer:
         if panel != (320, 240):
             self.close_client("wrong panel")
             return False
-        if not self.send(HELLO_ACK + struct.pack("<BHH", VERSION, self.width, self.height)):
-            return False
+        self.queue_packet(HELLO_ACK + struct.pack("<BHH", VERSION, self.width, self.height))
         self.handshaken = True
         self.force_keyframe()
         print("client %s:%d connected 160x120 tiles=%d" % (
@@ -281,7 +299,10 @@ class NativeArcadeServer:
     def send_frame(self, now):
         if self.client is None or not getattr(self, "handshaken", False) or self.latest is None:
             return
-        if len(self.pending) >= self.window:
+        # Do not queue a second large payload in user space. TCP already
+        # preserves frame order, and this keeps latency bounded on scenes that
+        # change most of the screen (such as DOOM).
+        if self.tx or len(self.pending) >= self.window:
             return
         raw = to_tufty_xrgb_bytes(self.scaler.scale(self.latest))
         keyframe = self.reference is None or now - self.last_keyframe >= self.keyframe_ms
@@ -295,13 +316,13 @@ class NativeArcadeServer:
         self.sequence = (self.sequence + 1) & 0xFFFF
         packet = FRAME + struct.pack("<BHHHI", encoding, self.sequence,
                                      self.width, self.height, len(payload)) + payload
-        if self.send(packet):
-            self.pending[self.sequence] = raw
-            self.reference = raw
-            self.sent += 1
-            self.bytes_sent += len(payload)
-            if keyframe:
-                self.last_keyframe = now
+        self.queue_packet(packet)
+        self.pending[self.sequence] = raw
+        self.reference = raw
+        self.sent += 1
+        self.bytes_sent += len(payload)
+        if keyframe:
+            self.last_keyframe = now
 
     def report(self, now):
         elapsed = now - self.last_stats
@@ -320,6 +341,7 @@ class NativeArcadeServer:
             self.host, self.port, round(1.0 / self.period), self.tile, self.window))
         while True:
             self.accept_client()
+            self.pump_tx()
             self.pump_client()
             self.poll_source()
             now = time.monotonic()
