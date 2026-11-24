@@ -22,6 +22,11 @@ ACK = ord("A")
 INPUT = ord("I")
 
 
+def profile_label(profile):
+    width, height, quality = profile
+    return "%dx%d@%d" % (width, height, quality)
+
+
 def recv_exact(sock, size):
     data = bytearray()
     while len(data) < size:
@@ -33,14 +38,14 @@ def recv_exact(sock, size):
 
 
 class ProbeServer:
-    def __init__(self, host, port, width, height, fps, qualities, profile_seconds):
+    def __init__(self, host, port, width, height, fps, profiles, profile_seconds):
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.listener.bind((host, port))
         self.listener.listen(1)
         self.width, self.height = width, height
         self.period = 1.0 / fps
-        self.qualities = qualities
+        self.profiles = profiles
         self.profile_seconds = profile_seconds
 
     def serve_client(self, client, address):
@@ -56,13 +61,14 @@ class ProbeServer:
         completed = bytes_sent = inputs = 0
         decode_sum = blit_sum = present_sum = 0
         profile_started = time.monotonic()
-        print("profile q%d for %ds" % (self.qualities[profile_index], self.profile_seconds))
+        print("profile %s for %ds" % (profile_label(self.profiles[profile_index]), self.profile_seconds))
         while True:
             started = time.monotonic()
             sequence = (sequence + 1) & 0xffff
-            quality = self.qualities[profile_index]
-            jpeg = make_jpeg(self.width, self.height, quality, sequence)
-            client.sendall(FRAME + struct.pack("<HI", sequence, len(jpeg)) + jpeg)
+            frame_width, frame_height, quality = self.profiles[profile_index]
+            jpeg = make_jpeg(frame_width, frame_height, quality, sequence)
+            client.sendall(FRAME + struct.pack("<HHHI", sequence, frame_width,
+                                               frame_height, len(jpeg)) + jpeg)
             bytes_sent += len(jpeg)
 
             # The stream contains compact ACK and input records.  Inputs can
@@ -89,8 +95,9 @@ class ProbeServer:
             now = time.monotonic()
             if now - profile_started >= self.profile_seconds:
                 elapsed = now - profile_started
-                print("profile q%d: delivered %.1f fps %.1f kB/s frame %.1f kB client decode/blit/present %.1f/%.1f/%.1fms inputs %d" %
-                      (quality, completed / elapsed, bytes_sent / 1024.0 / elapsed,
+                print("profile %s: delivered %.1f fps %.1f kB/s frame %.1f kB client decode/blit/present %.1f/%.1f/%.1fms inputs %d" %
+                      (profile_label((frame_width, frame_height, quality)),
+                       completed / elapsed, bytes_sent / 1024.0 / elapsed,
                        bytes_sent / 1024.0 / completed,
                        decode_sum / 1000.0 / completed,
                        blit_sum / 1000.0 / completed,
@@ -99,17 +106,18 @@ class ProbeServer:
                 decode_sum = blit_sum = present_sum = 0
                 profile_index = (profile_index + 1) % len(self.qualities)
                 profile_started = now
-                print("profile q%d for %ds" %
-                      (self.qualities[profile_index], self.profile_seconds))
+                print("profile %s for %ds" %
+                      (profile_label(self.profiles[profile_index]), self.profile_seconds))
             remaining = self.period - (time.monotonic() - started)
             if remaining > 0:
                 time.sleep(remaining)
 
     def run(self):
         host, port = self.listener.getsockname()
-        print("Tufty TCP probe listening on %s:%d %dx%d q%s target %.0ffps" %
+        print("Tufty TCP probe listening on %s:%d canvas %dx%d profiles %s target %.0ffps" %
               (host, port, self.width, self.height,
-               ",".join(str(q) for q in self.qualities), 1.0 / self.period))
+               ",".join(profile_label(profile) for profile in self.profiles),
+               1.0 / self.period))
         while True:
             client, address = self.listener.accept()
             try:
@@ -129,16 +137,25 @@ def main():
     ap.add_argument("--quality", type=int, default=45)
     ap.add_argument("--qualities", default="",
                     help="comma-separated JPEG quality test suite; overrides --quality")
+    ap.add_argument("--profiles", default="",
+                    help="comma-separated source-size@quality tests, for example 320x240@45,160x120@30")
     ap.add_argument("--profile-seconds", type=int, default=12,
                     help="seconds to measure each quality profile")
     args = ap.parse_args()
     width, height = (int(n) for n in args.size.lower().split("x", 1))
     qualities = [int(value) for value in args.qualities.split(",") if value.strip()]
-    if not qualities:
-        qualities = [args.quality]
-    if any(value < 1 or value > 95 for value in qualities):
-        ap.error("JPEG qualities must be in range 1..95")
-    ProbeServer(args.host, args.port, width, height, args.fps, qualities,
+    if args.profiles:
+        profiles = []
+        for value in args.profiles.split(","):
+            dimensions, quality = value.strip().rsplit("@", 1)
+            frame_width, frame_height = (int(n) for n in dimensions.lower().split("x", 1))
+            profiles.append((frame_width, frame_height, int(quality)))
+    else:
+        profiles = [(width, height, quality) for quality in (qualities or [args.quality])]
+    if any(frame_width < 1 or frame_width > width or frame_height < 1 or frame_height > height
+           or quality < 1 or quality > 95 for frame_width, frame_height, quality in profiles):
+        ap.error("profiles must fit the canvas and use JPEG quality 1..95")
+    ProbeServer(args.host, args.port, width, height, args.fps, profiles,
                 args.profile_seconds).run()
 
 

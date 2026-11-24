@@ -20,7 +20,7 @@ VERSION = 1
 ACK = ord("A")
 INPUT = ord("I")
 MAX_JPEG = 96 * 1024
-HEADER_BYTES = 10
+HEADER_BYTES = 14
 INPUT_PERIOD_MS = 33
 
 BTN_B = 1 << 0
@@ -36,6 +36,10 @@ class Probe:
         display.set_framerate(90)
         if (screen.width, screen.height) != (320, 240):
             raise RuntimeError("Tufty HIRES mode is unavailable")
+        # The performance profile may render 160x120 source frames at 2x.
+        # Nearest-neighbour scaling is intentional for arcade artwork and is
+        # the lowest-cost C-backed scaling mode.
+        screen.antialias = image.OFF
         self.sock = None
         self.tx = bytearray()
         self.tx_at = 0
@@ -46,6 +50,7 @@ class Probe:
         self.jpeg = bytearray(MAX_JPEG)
         self.jpeg_at = self.jpeg_length = 0
         self.frame_id = -1
+        self.frame_width = self.frame_height = 0
         self.input_seq = 0
         self.last_input = 0
         self.frames = self.rx_bytes = 0
@@ -138,7 +143,8 @@ class Probe:
         t0 = time.ticks_us()
         decoded = image.load(bytes(memoryview(self.jpeg)[:self.jpeg_length]))
         t1 = time.ticks_us()
-        screen.blit(decoded, vec2(0, 0))
+        screen.blit(decoded, rect(0, 0, self.frame_width, self.frame_height),
+                    rect(0, 0, screen.width, screen.height))
         t2 = time.ticks_us()
         display.update()
         t3 = time.ticks_us()
@@ -169,8 +175,11 @@ class Probe:
         if self.header[:4] != FRAME:
             self.close_socket("invalid frame header")
             return
-        self.frame_id, self.jpeg_length = struct.unpack_from("<HI", self.header, 4)
-        if not self.jpeg_length or self.jpeg_length > len(self.jpeg):
+        self.frame_id, self.frame_width, self.frame_height, self.jpeg_length = struct.unpack_from(
+            "<HHHI", self.header, 4)
+        if (not self.jpeg_length or self.jpeg_length > len(self.jpeg) or
+                self.frame_width < 1 or self.frame_width > 320 or
+                self.frame_height < 1 or self.frame_height > 240):
             self.close_socket("invalid JPEG size")
             return
         self.jpeg_at = 0
