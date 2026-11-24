@@ -25,7 +25,6 @@ HELLO = b"TVNC"
 HELLO_ACK = b"TVNA"
 VERSION = 1
 FRAME_HEADER = 13
-INPUT_HEADER = struct.Struct("<cIH")
 MAX_JPEG = 96 * 1024
 
 BTN_B = 1 << 0
@@ -142,7 +141,7 @@ class Probe:
             return
         self.last_input = now
         self.input_seq += 1
-        self.sock.send(INPUT_HEADER.pack(b"I", self.input_seq, self.buttons()))
+        self.sock.send(struct.pack("<cIH", b"I", self.input_seq, self.buttons()))
 
     def present_frame(self, jpeg_len):
         t0 = ticks_us()

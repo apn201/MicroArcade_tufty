@@ -18,8 +18,10 @@ from PIL import Image, ImageDraw
 HELLO = b"TVNC"
 HELLO_ACK = b"TVNA"
 VERSION = 1
-FRAME_HEADER = struct.Struct("<cIHHI")
-INPUT_HEADER = struct.Struct("<cIH")
+FRAME_HEADER_FORMAT = "<cIHHI"
+FRAME_HEADER_SIZE = 13
+INPUT_HEADER_FORMAT = "<cIH"
+INPUT_HEADER_SIZE = 7
 
 
 def make_jpeg(width, height, quality, sequence):
@@ -82,12 +84,12 @@ def serve(conn, width, height, fps, quality):
             if not packet:
                 return
             rx += packet
-            while len(rx) >= INPUT_HEADER.size:
-                kind, _input_seq, buttons = INPUT_HEADER.unpack_from(rx)
+            while len(rx) >= INPUT_HEADER_SIZE:
+                kind, _input_seq, buttons = struct.unpack_from(INPUT_HEADER_FORMAT, rx)
                 if kind != b"I":
                     del rx[:1]
                     continue
-                del rx[:INPUT_HEADER.size]
+                del rx[:INPUT_HEADER_SIZE]
                 inputs += 1
                 if buttons:
                     print("input %04x" % buttons)
@@ -98,7 +100,7 @@ def serve(conn, width, height, fps, quality):
         if not pending and now >= next_frame:
             sequence += 1
             jpeg = make_jpeg(width, height, quality, sequence)
-            pending = FRAME_HEADER.pack(b"F", sequence, width, height, len(jpeg)) + jpeg
+            pending = struct.pack(FRAME_HEADER_FORMAT, b"F", sequence, width, height, len(jpeg)) + jpeg
             pending_at = now
             next_frame = now + frame_period
 
