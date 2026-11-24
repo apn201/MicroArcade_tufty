@@ -60,7 +60,8 @@ class ProbeServer:
         self.gap_s = gap_ms / 1000.0
         self.client = None
         self.sequence = 0
-        self.active = None
+        self.active_packets = None
+        self.active_index = 0
         self.active_id = None
         self.active_started = 0.0
         self.last_fragment = 0.0
@@ -72,18 +73,20 @@ class ProbeServer:
         self.sequence = (self.sequence + 1) & 0xffff
         jpeg = make_jpeg(self.width, self.height, self.quality, self.sequence)
         count = max(1, (len(jpeg) + FRAGMENT_BYTES - 1) // FRAGMENT_BYTES)
-        self.active = []
+        self.active_packets = []
         for index in range(count):
             chunk = jpeg[index * FRAGMENT_BYTES:(index + 1) * FRAGMENT_BYTES]
-            self.active.append(bytes((FRAME,)) + struct.pack("<HBBH", self.sequence, index, count, len(chunk)) + chunk)
+            self.active_packets.append(bytes((FRAME,)) + struct.pack("<HBBH", self.sequence, index, count, len(chunk)) + chunk)
         self.active_id = self.sequence
+        self.active_index = 0
         self.active_started = now
         self.last_fragment = now - self.gap_s
 
     def on_packet(self, data, addr):
         if data.startswith(HELLO) and len(data) >= 9 and data[4] == VERSION:
             self.client = addr
-            self.active = None
+            self.active_packets = None
+            self.active_index = 0
             self.active_id = None
             self.sock.sendto(HELLO_ACK + bytes((VERSION,)) + struct.pack("<HH", self.width, self.height), addr)
             print("probe client %s:%d" % addr)
@@ -93,7 +96,8 @@ class ProbeServer:
         if data[0] == ACK and len(data) >= 3:
             frame_id = struct.unpack_from("<H", data, 1)[0]
             if frame_id == self.active_id:
-                self.active = None
+                self.active_packets = None
+                self.active_index = 0
                 self.active_id = None
                 self.next_frame = time.monotonic()
         elif data[0] == INPUT and len(data) >= 7:
@@ -115,21 +119,25 @@ class ProbeServer:
                 self.on_packet(data, addr)
 
             now = time.monotonic()
-            if self.client and self.active is None and now >= self.next_frame:
+            if self.client and self.active_packets is None and now >= self.next_frame:
                 self.start_frame(now)
                 self.next_frame = now + self.period
-            if self.active and now - self.last_fragment >= self.gap_s:
-                packet = self.active.pop(0)
+            if self.active_packets and self.active_index < len(self.active_packets) and now - self.last_fragment >= self.gap_s:
+                packet = self.active_packets[self.active_index]
                 self.sock.sendto(packet, self.client)
+                self.active_index += 1
                 self.bytes_sent += len(packet)
                 self.last_fragment = now
-                if not self.active:
+                if self.active_index == len(self.active_packets):
                     self.frames += 1
-            # A lost fragment does not cause a burst or a display backlog;
-            # retry the same latest frame after a bounded wait.
-            if self.active_id is not None and not self.active and now - self.active_started > 0.8:
-                self.active_id = None
-                self.next_frame = now
+            # A lost fragment does not cause a burst or a display backlog.
+            # Repeat the *same* frame so the badge can finish its reassembly
+            # from whichever fragments reached it, rather than abandoning it.
+            if (self.active_id is not None and self.active_packets and
+                    self.active_index == len(self.active_packets) and
+                    now - self.active_started > 0.8):
+                self.active_index = 0
+                self.active_started = now
             if now - self.last_report >= 5:
                 elapsed = now - self.last_report
                 print("probe: %.1f fps %.1f kB/s inputs %d" %
