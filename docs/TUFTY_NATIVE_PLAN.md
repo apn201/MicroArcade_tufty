@@ -24,16 +24,17 @@ for Tufty only.  The PC service gets a separate `tufty_service` entry point;
 the Atom/M5 service and protocol are not compatibility constraints.
 
 ```
-PC game source -> Tufty JPEG encoder -> TCP latest-frame stream
+PC game source -> Tufty JPEG encoder -> UDP/20002 paced latest-frame stream
                                              |
 Tufty buttons <------ compact input records --+
                                              |
 Badgeware socket -> C-backed JPEG load -> screen.blit -> display.update
 ```
 
-TCP is deliberate.  It removes the old UDP fragmentation/ack race entirely.
-The server holds at most one unsent frame; a slow badge drops stale source
-frames rather than accumulating video latency.
+UDP/20002 is deliberate: it is the only known working badge-to-PC route on
+this Windows setup.  The server holds one frame, paces its fragments and waits
+for its acknowledgement before producing another, so a slow badge drops stale
+source frames rather than accumulating video latency.
 
 ## Measured milestones
 

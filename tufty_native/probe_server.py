@@ -1,13 +1,13 @@
-"""JPEG transport probe for the Tufty-native Micro Arcade rebuild.
+"""Tufty-native UDP/20002 JPEG transport benchmark.
 
-This is deliberately not the old MicroArcade protocol.  It measures one
-Badgeware JPEG decode/present path over a bounded TCP stream before game
-sources are attached.
+This intentionally follows the one proven device route: UDP port 20002.  A
+frame is paced fragment-by-fragment and the next one is not started until the
+badge acknowledges the completed frame, so a slow device never receives a
+backlog of stale video.
 """
 
 import argparse
 import io
-import selectors
 import socket
 import struct
 import time
@@ -18,142 +18,139 @@ from PIL import Image, ImageDraw
 HELLO = b"TVNC"
 HELLO_ACK = b"TVNA"
 VERSION = 1
-FRAME_HEADER_FORMAT = "<BIHHI"
-FRAME_HEADER_SIZE = 13
-INPUT_HEADER_FORMAT = "<BIH"
-INPUT_HEADER_SIZE = 7
+FRAME = 70
+ACK = 65
+INPUT = 73
+FRAGMENT_BYTES = 1200
+FRAGMENT_GAP_MS = 4
 
 
 def make_jpeg(width, height, quality, sequence):
-    """A moving, detailed frame; intentionally harder than a static menu."""
+    """Moving detailed content, deliberately harder than a static menu."""
     image = Image.new("RGB", (width, height))
-    px = image.load()
+    pixels = image.load()
     phase = sequence * 3
     for y in range(height):
         for x in range(width):
-            px[x, y] = ((x + phase) & 255,
-                        (y * 2 + phase * 3) & 255,
-                        (x * 3 + y + phase * 5) & 255)
+            pixels[x, y] = ((x + phase) & 255,
+                            (y * 2 + phase * 3) & 255,
+                            (x * 3 + y + phase * 5) & 255)
     draw = ImageDraw.Draw(image)
     draw.rectangle((12, 12, width - 12, height - 12), outline=(255, 255, 255), width=2)
-    draw.text((20, 24), "TUFTY NATIVE JPEG", fill=(255, 255, 255))
+    draw.text((20, 24), "TUFTY UDP JPEG", fill=(255, 255, 255))
     draw.text((20, 46), "frame %d" % sequence, fill=(255, 220, 64))
     radius = 18
     cx = 40 + (sequence * 5) % max(1, width - 80)
     cy = height // 2
-    draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=(20, 20, 20), outline=(0, 255, 255), width=3)
-    out = io.BytesIO()
-    image.save(out, format="JPEG", quality=quality, optimize=True, subsampling=2)
-    return out.getvalue()
+    draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius),
+                 fill=(20, 20, 20), outline=(0, 255, 255), width=3)
+    data = io.BytesIO()
+    image.save(data, format="JPEG", quality=quality, optimize=True, subsampling=2)
+    return data.getvalue()
 
 
-def recv_hello(conn):
-    data = bytearray()
-    deadline = time.monotonic() + 5
-    while len(data) < 9 and time.monotonic() < deadline:
-        try:
-            piece = conn.recv(9 - len(data))
-        except BlockingIOError:
-            time.sleep(0.005)
-            continue
-        if not piece:
-            return None
-        data += piece
-    if len(data) != 9 or data[:4] != HELLO or data[4] != VERSION:
-        return None
-    return struct.unpack_from("<HH", data, 5)
+class ProbeServer:
+    def __init__(self, host, port, width, height, fps, quality, gap_ms):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((host, port))
+        self.sock.setblocking(False)
+        self.width, self.height = width, height
+        self.period = 1.0 / fps
+        self.quality = quality
+        self.gap_s = gap_ms / 1000.0
+        self.client = None
+        self.sequence = 0
+        self.active = None
+        self.active_id = None
+        self.active_started = 0.0
+        self.last_fragment = 0.0
+        self.next_frame = time.monotonic()
+        self.frames = self.bytes_sent = self.inputs = 0
+        self.last_report = time.monotonic()
 
+    def start_frame(self, now):
+        self.sequence = (self.sequence + 1) & 0xffff
+        jpeg = make_jpeg(self.width, self.height, self.quality, self.sequence)
+        count = max(1, (len(jpeg) + FRAGMENT_BYTES - 1) // FRAGMENT_BYTES)
+        self.active = []
+        for index in range(count):
+            chunk = jpeg[index * FRAGMENT_BYTES:(index + 1) * FRAGMENT_BYTES]
+            self.active.append(bytes((FRAME,)) + struct.pack("<HBBH", self.sequence, index, count, len(chunk)) + chunk)
+        self.active_id = self.sequence
+        self.active_started = now
+        self.last_fragment = now - self.gap_s
 
-def serve(conn, width, height, fps, quality):
-    conn.setblocking(False)
-    conn.sendall(HELLO_ACK + bytes((VERSION,)) + struct.pack("<HH", width, height))
-    sequence = 0
-    pending = b""
-    pending_at = 0
-    frame_period = 1.0 / fps
-    next_frame = time.monotonic()
-    sent = 0
-    bytes_sent = 0
-    inputs = 0
-    last_report = time.monotonic()
-    rx = bytearray()
+    def on_packet(self, data, addr):
+        if data.startswith(HELLO) and len(data) >= 9 and data[4] == VERSION:
+            self.client = addr
+            self.active = None
+            self.active_id = None
+            self.sock.sendto(HELLO_ACK + bytes((VERSION,)) + struct.pack("<HH", self.width, self.height), addr)
+            print("probe client %s:%d" % addr)
+            return
+        if addr != self.client or not data:
+            return
+        if data[0] == ACK and len(data) >= 3:
+            frame_id = struct.unpack_from("<H", data, 1)[0]
+            if frame_id == self.active_id:
+                self.active = None
+                self.active_id = None
+                self.next_frame = time.monotonic()
+        elif data[0] == INPUT and len(data) >= 7:
+            _seq, buttons = struct.unpack_from("<IH", data, 1)
+            self.inputs += 1
+            if buttons:
+                print("input %04x" % buttons)
 
-    while True:
-        try:
-            packet = conn.recv(256)
-            if not packet:
-                return
-            rx += packet
-            while len(rx) >= INPUT_HEADER_SIZE:
-                kind, _input_seq, buttons = struct.unpack_from(INPUT_HEADER_FORMAT, rx)
-                if kind != ord("I"):
-                    del rx[:1]
-                    continue
-                del rx[:INPUT_HEADER_SIZE]
-                inputs += 1
-                if buttons:
-                    print("input %04x" % buttons)
-        except BlockingIOError:
-            pass
+    def run(self):
+        print("Tufty UDP probe listening on %s:%d %dx%d q%d paced %dms" %
+              (self.sock.getsockname()[0], self.sock.getsockname()[1], self.width,
+               self.height, self.quality, round(self.gap_s * 1000)))
+        while True:
+            while True:
+                try:
+                    data, addr = self.sock.recvfrom(1500)
+                except BlockingIOError:
+                    break
+                self.on_packet(data, addr)
 
-        now = time.monotonic()
-        if not pending and now >= next_frame:
-            sequence += 1
-            jpeg = make_jpeg(width, height, quality, sequence)
-            pending = struct.pack(FRAME_HEADER_FORMAT, ord("F"), sequence, width, height, len(jpeg)) + jpeg
-            pending_at = now
-            next_frame = now + frame_period
-
-        if pending:
-            try:
-                n = conn.send(pending)
-                if n:
-                    pending = pending[n:]
-                    bytes_sent += n
-                if not pending:
-                    sent += 1
-            except BlockingIOError:
-                pass
-
-        if now - last_report >= 5:
-            elapsed = now - last_report
-            print("probe: %.1f fps, %.1f kB/s, inputs %d" %
-                  (sent / elapsed, bytes_sent / 1024.0 / elapsed, inputs))
-            sent = bytes_sent = inputs = 0
-            last_report = now
-        time.sleep(0.001)
+            now = time.monotonic()
+            if self.client and self.active is None and now >= self.next_frame:
+                self.start_frame(now)
+                self.next_frame = now + self.period
+            if self.active and now - self.last_fragment >= self.gap_s:
+                packet = self.active.pop(0)
+                self.sock.sendto(packet, self.client)
+                self.bytes_sent += len(packet)
+                self.last_fragment = now
+                if not self.active:
+                    self.frames += 1
+            # A lost fragment does not cause a burst or a display backlog;
+            # retry the same latest frame after a bounded wait.
+            if self.active_id is not None and not self.active and now - self.active_started > 0.8:
+                self.active_id = None
+                self.next_frame = now
+            if now - self.last_report >= 5:
+                elapsed = now - self.last_report
+                print("probe: %.1f fps %.1f kB/s inputs %d" %
+                      (self.frames / elapsed, self.bytes_sent / 1024.0 / elapsed, self.inputs))
+                self.frames = self.bytes_sent = self.inputs = 0
+                self.last_report = now
+            time.sleep(0.001)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--port", type=int, default=20003)
+    ap.add_argument("--port", type=int, default=20002)
     ap.add_argument("--size", default="320x240")
     ap.add_argument("--fps", type=int, default=20)
     ap.add_argument("--quality", type=int, default=45)
+    ap.add_argument("--fragment-gap", type=int, default=FRAGMENT_GAP_MS)
     args = ap.parse_args()
     width, height = (int(n) for n in args.size.lower().split("x", 1))
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind((args.host, args.port))
-    listener.listen(1)
-    print("Tufty JPEG probe listening on %s:%d %dx%d q%d target %dfps" %
-          (args.host, args.port, width, height, args.quality, args.fps))
-    while True:
-        conn, addr = listener.accept()
-        print("probe client %s:%d" % addr)
-        try:
-            requested = recv_hello(conn)
-            if not requested:
-                print("bad probe hello")
-                continue
-            if requested != (width, height):
-                print("client requested %s; serving %dx%d" % (requested, width, height))
-            serve(conn, width, height, args.fps, args.quality)
-        except (ConnectionError, OSError) as exc:
-            print("probe client disconnected: %s" % exc)
-        finally:
-            conn.close()
+    ProbeServer(args.host, args.port, width, height, args.fps, args.quality,
+                args.fragment_gap).run()
 
 
 if __name__ == "__main__":
