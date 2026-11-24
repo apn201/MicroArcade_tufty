@@ -70,7 +70,7 @@ class Config:
         # How many updates may be unacknowledged at once. The device is blind
         # while it decodes, so pipelining more than this just overflows lwIP's
         # UDP queue and nothing completes at all.
-        self.window = 2
+        self.window = 1
         # How long to wait for an acknowledgement before sending anyway. This
         # is the length of the freeze after a lost update, so a fixed generous
         # value is exactly wrong: on a quiet LAN (round trip ~10ms) 300ms is

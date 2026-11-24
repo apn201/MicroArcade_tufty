@@ -154,6 +154,12 @@ class KioskSource(Source):
         for section, values in (settings or {}).items():
             self.settings.setdefault(section, {}).update(values or {})
 
+        # A Tufty has physical navigation buttons rather than a resting tilt
+        # pose. Starting an attract reel behind its back feels like lost input
+        # and made debugging impossible, so it is opt-in for button clients.
+        if not (tilt_kw or {}).get("tilt", True):
+            self.settings["reel"]["idle_s"] = 0
+
         self.width = width
         self.height = height
         self.tilt_kw = dict(tilt_kw or {})
@@ -348,10 +354,12 @@ class KioskSource(Source):
                     self._press_n += 1
                 if now - self._press_started >= LONG_PRESS_MS:
                     self._long_fired = True
-                    self._recalibrate()
+                    if self.tilt_kw.get("tilt", True):
+                        self._recalibrate()
                     self.stop_child()
                     self.pending = None
-                    self.show_menu(status="tilt reset")
+                    self.show_menu(status=("tilt reset" if self.tilt_kw.get("tilt", True)
+                                           else "menu"))
                     return
         else:
             was = self._press_started

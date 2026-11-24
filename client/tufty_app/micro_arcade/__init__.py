@@ -99,24 +99,31 @@ class Inputs:
         self.b = Pin.board.BUTTON_B
         self.up = Pin.board.BUTTON_UP
         self.down = Pin.board.BUTTON_DOWN
+        self.ids = ((self.a, BUTTON_A, BTN_LEFT),
+                    (self.b, BUTTON_B, BTN_RIGHT | BTN_FIRE),
+                    (self.up, BUTTON_UP, BTN_UP),
+                    (self.down, BUTTON_DOWN, BTN_DOWN))
 
     @staticmethod
     def pressed(pin):
         return not pin.value()
 
     def read(self):
+        # Badgeware's input poller handles the badge's debouncing and shared
+        # interrupt line. The direct Pin fallback keeps this app compatible
+        # with firmware builds that expose only raw pin state.
+        try:
+            badge.poll()
+        except Exception:
+            pass
         buttons = 0
-        if self.pressed(self.up):
-            buttons |= BTN_UP
-        if self.pressed(self.down):
-            buttons |= BTN_DOWN
-        if self.pressed(self.a):
-            buttons |= BTN_LEFT
-        if self.pressed(self.b):
-            # B is both the original one-button cabinet's action button and
-            # the requested right-tilt direction. The kiosk consumes FIRE as
-            # select / long-press-to-menu; games receive RIGHT + FIRE.
-            buttons |= BTN_RIGHT | BTN_FIRE
+        for pin, button_id, bit in self.ids:
+            try:
+                down = badge.held(button_id)
+            except Exception:
+                down = self.pressed(pin)
+            if down:
+                buttons |= bit
         # The protocol keeps the three accelerometer fields for compatibility.
         # They are intentionally zero: controls are all physical buttons.
         return buttons, 0, 0, 0
