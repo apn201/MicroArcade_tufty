@@ -171,7 +171,19 @@ class Probe:
     def pump_rx(self):
         while True:
             try:
-                size = self.sock.recv_into(self.packet)
+                # Tufty's Wi-Fi UDP object is not CPython's socket.  Firmware
+                # versions expose one of these three receive APIs; probe for
+                # the supported method once per receive rather than assuming
+                # recv_into exists.
+                if hasattr(self.sock, "recv_into"):
+                    size = self.sock.recv_into(self.packet)
+                elif hasattr(self.sock, "readinto"):
+                    size = self.sock.readinto(self.packet)
+                else:
+                    data = self.sock.recv(len(self.packet))
+                    size = len(data)
+                    if size:
+                        self.packet[:size] = data
             except OSError:
                 return
             if not size:
