@@ -155,7 +155,9 @@ class Probe:
             return
         self.last_input = now
         self.input_seq += 1
-        self.tx = struct.pack("<cIH", b"I", self.input_seq, self.buttons())
+        # MicroPython ustruct supports integer byte fields (B), not CPython's
+        # one-character ``c`` field.
+        self.tx = struct.pack("<BIH", ord("I"), self.input_seq, self.buttons())
         self.tx_pos = 0
 
     def show_frame(self):
@@ -196,8 +198,8 @@ class Probe:
         elif self.phase == "frame_header":
             self.header_pos = self.read_step(self.header, self.header_pos, FRAME_HEADER_SIZE)
             if self.header_pos == FRAME_HEADER_SIZE:
-                kind, _seq, width, height, length = struct.unpack("<cIHHI", self.header)
-                if kind != b"F" or (width, height) != (320, 240) or not length or length > len(self.payload):
+                kind, _seq, width, height, length = struct.unpack("<BIHHI", self.header)
+                if kind != ord("F") or (width, height) != (320, 240) or not length or length > len(self.payload):
                     self.close("invalid frame header")
                     return
                 self.header_pos = self.payload_pos = 0
