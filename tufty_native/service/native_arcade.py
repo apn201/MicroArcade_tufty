@@ -1,0 +1,334 @@
+"""Tufty-specific TCP arcade transport.
+
+This is intentionally separate from ``service/microstream``'s UDP/M5 wire
+protocol.  It reuses only the PC-side game sources and kiosk state machine.
+The badge owns a retained 160x120 XRGB framebuffer and receives a full raw
+keyframe followed by raw changed tiles over one reliable TCP connection.
+"""
+
+import select
+import socket
+import struct
+import time
+
+from microstream import protocol as P
+from microstream.codec import Scaler, to_tufty_xrgb_bytes
+from microstream.profiles import DoomProfile
+
+
+HELLO = b"TARC"
+HELLO_ACK = b"TARA"
+FRAME = b"TFRM"
+VERSION = 1
+ACK = ord("A")
+INPUT = ord("I")
+
+ENC_XRGB = 2
+ENC_XRGB_TILES = 4
+TILE_SIZE = 20
+HEADER_BYTES = 15
+
+NATIVE_B = 1 << 0
+NATIVE_A = 1 << 1
+NATIVE_UP = 1 << 2
+NATIVE_DOWN = 1 << 3
+NATIVE_C = 1 << 4
+
+
+def now_ms():
+    return int(time.monotonic() * 1000)
+
+
+def map_buttons(bits):
+    """Map the verified Tufty switches to Micro Arcade's game vocabulary.
+
+    B is the primary fire/select control.  C is physical right, while its
+    optional second-action behaviour is supplied by a title's existing key
+    mapping rather than by silently combining actions.
+    """
+    out = 0
+    if bits & NATIVE_A:
+        out |= P.BTN_LEFT
+    if bits & NATIVE_B:
+        out |= P.BTN_FIRE
+    if bits & NATIVE_UP:
+        out |= P.BTN_UP
+    if bits & NATIVE_DOWN:
+        out |= P.BTN_DOWN
+    if bits & NATIVE_C:
+        out |= P.BTN_RIGHT
+    return out
+
+
+def changed_tile_payload(previous, current, width, height, tile=TILE_SIZE):
+    """Encode only tile pixels that differ from the retained client frame."""
+    stride = width * 4
+    out = bytearray(b"\x00")
+    count = 0
+    for y in range(0, height, tile):
+        h = min(tile, height - y)
+        for x in range(0, width, tile):
+            w = min(tile, width - x)
+            changed = False
+            for row in range(y, y + h):
+                start = row * stride + x * 4
+                if current[start:start + w * 4] != previous[start:start + w * 4]:
+                    changed = True
+                    break
+            if not changed:
+                continue
+            block = bytearray()
+            for row in range(y, y + h):
+                start = row * stride + x * 4
+                block.extend(current[start:start + w * 4])
+            out.extend(struct.pack("<BBBBH", x, y, w, h, len(block)))
+            out.extend(block)
+            count += 1
+    out[0] = count
+    return bytes(out)
+
+
+class NativeArcadeServer:
+    """One badge and one source, with bounded reliable frame pipelining."""
+
+    def __init__(self, source, profile, host="0.0.0.0", port=20002,
+                 fps=20, keyframe_ms=2500, window=2, tile=TILE_SIZE):
+        self.source = source
+        self.profile = profile
+        self.host, self.port = host, port
+        self.width, self.height = 160, 120
+        self.period = 1.0 / fps
+        self.keyframe_ms = keyframe_ms
+        self.window = window
+        self.tile = tile
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind((host, port))
+        self.listener.listen(1)
+        self.listener.setblocking(False)
+        self.client = None
+        self.handshaken = False
+        self.rx = bytearray()
+        self.latest = None
+        self.state = P.STATE_MENU
+        self.scaler = None
+        self.geometry = None
+        self.reference = None
+        self.pending = {}
+        self.sequence = 0
+        self.last_keyframe = 0
+        self.held_keys = set()
+        self.next_frame = time.monotonic()
+        self.last_stats = time.monotonic()
+        self.sent = self.acked = self.bytes_sent = self.inputs = 0
+
+    def active_profile(self):
+        return getattr(self.source, "profile", None) or self.profile
+
+    def source_geometry(self):
+        geometry = getattr(self.source, "geometry", None)
+        if callable(geometry):
+            return geometry()
+        return (self.source.width, self.source.height,
+                self.source.default_crop, self.source.pixel_aspect)
+
+    def sync_geometry(self):
+        geom = self.source_geometry()
+        if geom == self.geometry:
+            return
+        self.geometry = geom
+        width, height, crop, aspect = geom
+        self.scaler = Scaler(self.width, self.height, crop=crop,
+                             letterbox=True, pixel_aspect=aspect)
+        self.force_keyframe()
+        print("geometry: %dx%d crop=%s aspect=%.2f" % (width, height, crop, aspect))
+
+    def force_keyframe(self):
+        self.reference = None
+        self.pending = {}
+        self.last_keyframe = 0
+
+    def release_keys(self):
+        for key in self.held_keys:
+            self.source.send_key(0, key)
+        self.held_keys = set()
+
+    def close_client(self, reason):
+        if self.client is None:
+            return
+        try:
+            self.client.close()
+        except OSError:
+            pass
+        self.client = None
+        self.handshaken = False
+        self.rx = bytearray()
+        self.force_keyframe()
+        self.release_keys()
+        self.source.set_raw_input(0, (0, 0, 0))
+        print("client disconnected: %s" % reason)
+
+    def accept_client(self):
+        try:
+            client, address = self.listener.accept()
+        except BlockingIOError:
+            return
+        if self.client is not None:
+            self.close_client("replaced")
+        client.setblocking(False)
+        client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.client = client
+        self.handshaken = False
+        self.client_address = address
+        self.rx = bytearray()
+        self.force_keyframe()
+        print("client %s:%d opening" % address)
+
+    def send(self, data):
+        try:
+            self.client.setblocking(True)
+            self.client.settimeout(1.0)
+            self.client.sendall(data)
+            self.client.setblocking(False)
+            return True
+        except OSError as exc:
+            self.close_client("write %s" % getattr(exc, "errno", "?"))
+            return False
+
+    def process_hello(self):
+        if len(self.rx) < 9:
+            return False
+        hello = bytes(self.rx[:9])
+        del self.rx[:9]
+        if hello[:4] != HELLO or hello[4] != VERSION:
+            self.close_client("bad hello")
+            return False
+        panel = struct.unpack_from("<HH", hello, 5)
+        if panel != (320, 240):
+            self.close_client("wrong panel")
+            return False
+        if not self.send(HELLO_ACK + struct.pack("<BHH", VERSION, self.width, self.height)):
+            return False
+        self.handshaken = True
+        self.force_keyframe()
+        print("client %s:%d connected 160x120 tiles=%d" % (
+            self.client_address[0], self.client_address[1], self.tile))
+        return True
+
+    def apply_buttons(self, native_bits):
+        buttons = map_buttons(native_bits)
+        self.source.set_raw_input(buttons, (0, 0, 0))
+        want = self.active_profile().held_keys(buttons, (0, 0, 0), self.state, now_ms())
+        pressed = want - self.held_keys
+        released = self.held_keys - want
+        for key in pressed:
+            self.source.send_key(1, key)
+        for key in released:
+            self.source.send_key(0, key)
+        self.held_keys = want
+
+    def process_records(self):
+        while self.client is not None:
+            if not getattr(self, "handshaken", False):
+                return self.process_hello()
+            if not self.rx:
+                return True
+            kind = self.rx[0]
+            needed = 15 if kind == ACK else 7 if kind == INPUT else 1
+            if len(self.rx) < needed:
+                return True
+            record = bytes(self.rx[:needed])
+            del self.rx[:needed]
+            if kind == ACK:
+                frame_id, _decode_us, _blit_us, _present_us = struct.unpack_from("<HIII", record, 1)
+                if frame_id in self.pending:
+                    del self.pending[frame_id]
+                    self.acked += 1
+            elif kind == INPUT:
+                _input_id, buttons = struct.unpack_from("<IH", record, 1)
+                self.inputs += 1
+                self.apply_buttons(buttons)
+            else:
+                self.close_client("bad record")
+                return False
+        return False
+
+    def pump_client(self):
+        if self.client is None:
+            return
+        try:
+            while True:
+                chunk = self.client.recv(4096)
+                if not chunk:
+                    self.close_client("closed")
+                    return
+                self.rx.extend(chunk)
+                if len(chunk) < 4096:
+                    break
+        except BlockingIOError:
+            pass
+        except OSError as exc:
+            self.close_client("read %s" % getattr(exc, "errno", "?"))
+            return
+        self.process_records()
+
+    def poll_source(self):
+        frame = self.source.poll()
+        if frame is not None:
+            self.latest, self.state = frame
+            self.sync_geometry()
+
+    def send_frame(self, now):
+        if self.client is None or not getattr(self, "handshaken", False) or self.latest is None:
+            return
+        if len(self.pending) >= self.window:
+            return
+        raw = to_tufty_xrgb_bytes(self.scaler.scale(self.latest))
+        keyframe = self.reference is None or now - self.last_keyframe >= self.keyframe_ms
+        if keyframe:
+            encoding, payload = ENC_XRGB, raw
+        else:
+            payload = changed_tile_payload(self.reference, raw, self.width, self.height, self.tile)
+            if payload[0] == 0:
+                return
+            encoding = ENC_XRGB_TILES
+        self.sequence = (self.sequence + 1) & 0xFFFF
+        packet = FRAME + struct.pack("<BHHHI", encoding, self.sequence,
+                                     self.width, self.height, len(payload)) + payload
+        if self.send(packet):
+            self.pending[self.sequence] = raw
+            self.reference = raw
+            self.sent += 1
+            self.bytes_sent += len(payload)
+            if keyframe:
+                self.last_keyframe = now
+
+    def report(self, now):
+        elapsed = now - self.last_stats
+        if elapsed < 5000:
+            return
+        if self.sent:
+            print("stream: %.1f sent fps %.1f ack fps %.1f kB/s %.1f kB/frame in-flight %d inputs %d" % (
+                self.sent * 1000.0 / elapsed, self.acked * 1000.0 / elapsed,
+                self.bytes_sent / 1024.0 * 1000.0 / elapsed,
+                self.bytes_sent / 1024.0 / self.sent, len(self.pending), self.inputs))
+        self.sent = self.acked = self.bytes_sent = self.inputs = 0
+        self.last_stats = now
+
+    def run(self):
+        print("Tufty native arcade TCP listening on %s:%d 160x120 %dfps tile=%d window=%d" % (
+            self.host, self.port, round(1.0 / self.period), self.tile, self.window))
+        while True:
+            self.accept_client()
+            self.pump_client()
+            self.poll_source()
+            now = time.monotonic()
+            if now >= self.next_frame:
+                self.send_frame(now_ms())
+                self.next_frame = now + self.period
+            self.report(now_ms())
+            time.sleep(0.001)
+
+    def close(self):
+        self.close_client("server stopping")
+        self.listener.close()
