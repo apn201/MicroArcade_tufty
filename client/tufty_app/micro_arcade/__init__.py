@@ -132,7 +132,10 @@ class Terminal:
 
         # Tufty's framebuffer stores 0x00BBGGRR words.  The driver converts
         # those words to panel-native RGB565 in C while flushing the display.
-        self.fb_words = memoryview(display).cast("I")
+        # Tufty's MicroPython exposes this as a writable byte memoryview.
+        # Unlike CPython's memoryview it does not implement .cast(), so RGB
+        # words are written with struct.pack_into below.
+        self.framebuffer = memoryview(display)
         self.rgb565 = self._make_rgb565_lookup()
 
         self.caps = CAP_DEFLATE if inflate else 0
@@ -171,12 +174,15 @@ class Terminal:
     @staticmethod
     def _make_rgb565_lookup():
         """Pre-expand RGB565 once; rectangle copies then do table lookups."""
-        table = array("I", [0]) * 65536
+        # MicroPython's array type is deliberately smaller than CPython's and
+        # does not guarantee sequence multiplication, so grow it explicitly.
+        table = array("I")
+        append = table.append
         for value in range(65536):
             red = (value >> 8) & 0xF8
             green = (value >> 3) & 0xFC
             blue = (value << 3) & 0xF8
-            table[value] = red | (green << 8) | (blue << 16)
+            append(red | (green << 8) | (blue << 16))
         return table
 
     def status(self, line1, line2=""):
@@ -349,10 +355,11 @@ class Terminal:
             if n < 2:
                 return
             pixel = self.rgb565[(self.buf[offset] << 8) | self.buf[offset + 1]]
+            framebuffer = self.framebuffer
             for row in range(y, y + height):
-                first = row * self.width + x
+                first = (row * self.width + x) * 4
                 for col in range(width):
-                    self.fb_words[first + col] = pixel
+                    struct.pack_into("<I", framebuffer, first + col * 4, pixel)
             return
         else:
             # JPEG is intentionally not advertised: Badgeware's stock image
@@ -364,15 +371,16 @@ class Terminal:
         if len(raw) < needed:
             return
         table = self.rgb565
-        words = self.fb_words
+        framebuffer = self.framebuffer
         source = 0
         for row in range(y, y + height):
-            target = row * self.width + x
+            target = (row * self.width + x) * 4
             stop = source + width * 2
             while source < stop:
-                words[target] = table[(raw[source] << 8) | raw[source + 1]]
+                struct.pack_into("<I", framebuffer, target,
+                                 table[(raw[source] << 8) | raw[source + 1]])
                 source += 2
-                target += 1
+                target += 4
 
     # --- input and main loop --------------------------------------------
 
@@ -457,14 +465,10 @@ class Terminal:
 
 
 def main():
-    while True:
-        try:
-            Terminal().run()
-        except KeyboardInterrupt:
-            raise
-        except Exception as exc:
-            print("terminal error:", exc)
-            time.sleep_ms(1500)
+    # Do not swallow startup exceptions.  Badgeware's launcher catches an app
+    # exception and renders its traceback on the badge, which is actionable;
+    # retrying here used to look like a frozen application with no clue why.
+    Terminal().run()
 
 
 main()
