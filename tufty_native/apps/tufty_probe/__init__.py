@@ -137,7 +137,7 @@ class Probe:
         if size < 1:
             return
         kind = self.packet[0]
-        if kind == HELLO_ACK:
+        if self.packet[:4] == HELLO_ACK:
             if size < 9 or self.packet[4] != VERSION:
                 return
             width, height = struct.unpack_from("<HH", self.packet, 5)
