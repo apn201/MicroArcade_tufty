@@ -25,6 +25,7 @@ HEADER_BYTES = 15
 ENC_JPEG = 1
 ENC_XRGB = 2
 ENC_DEFLATE_XRGB = 3
+ENC_XRGB_TILES = 4
 INPUT_PERIOD_MS = 33
 
 BTN_B = 1 << 0
@@ -181,6 +182,32 @@ class Probe:
                 raise RuntimeError("bad inflated size")
             self.direct[:needed] = raw
             t2 = time.ticks_us()
+        elif self.frame_encoding == ENC_XRGB_TILES:
+            if not self.jpeg_length:
+                raise RuntimeError("empty tile update")
+            count = self.jpeg[0]
+            offset = 1
+            stride = self.frame_width * 4
+            t1 = t0
+            for _ in range(count):
+                if offset + 6 > self.jpeg_length:
+                    raise RuntimeError("bad tile header")
+                x, y, width, height, length = struct.unpack_from("<BBBBH", self.jpeg, offset)
+                offset += 6
+                if (not width or not height or x + width > self.frame_width or
+                        y + height > self.frame_height or length != width * height * 4 or
+                        offset + length > self.jpeg_length):
+                    raise RuntimeError("bad tile data")
+                source = offset
+                row_bytes = width * 4
+                for row in range(height):
+                    target = ((y + row) * stride) + x * 4
+                    self.direct[target:target + row_bytes] = self.jpeg[source:source + row_bytes]
+                    source += row_bytes
+                offset += length
+            if offset != self.jpeg_length:
+                raise RuntimeError("trailing tile data")
+            t2 = time.ticks_us()
         else:
             # Raw XRGB is received directly into screen.raw.  There is no
             # Python pixel loop, staging allocation or conversion here.
@@ -219,13 +246,13 @@ class Probe:
             "<BHHHI", self.header, 4)
         max_payload = (self.frame_width * self.frame_height * 4
                        if self.frame_encoding == ENC_XRGB else len(self.jpeg))
-        if (self.frame_encoding not in (ENC_JPEG, ENC_XRGB, ENC_DEFLATE_XRGB) or
+        if (self.frame_encoding not in (ENC_JPEG, ENC_XRGB, ENC_DEFLATE_XRGB, ENC_XRGB_TILES) or
                 not self.jpeg_length or self.jpeg_length > max_payload or
                 self.frame_width < 1 or self.frame_width > 320 or
                 self.frame_height < 1 or self.frame_height > 240):
             self.close_socket("invalid frame")
             return
-        is_direct = self.frame_encoding in (ENC_XRGB, ENC_DEFLATE_XRGB)
+        is_direct = self.frame_encoding in (ENC_XRGB, ENC_DEFLATE_XRGB, ENC_XRGB_TILES)
         self.set_direct_mode(is_direct and (self.frame_width, self.frame_height) == (160, 120))
         if is_direct and self.frame_encoding == ENC_XRGB:
             expected = self.frame_width * self.frame_height * 4

@@ -16,7 +16,7 @@ direct profiles use the documented pixel-doubled LORES mode.
 Run the matching server first:
 
 ```powershell
-python tufty_native/tcp_probe_server.py --fps 20 --profile-seconds 12 --profiles jpeg:320x240@45,raw:160x120,zlib:160x120,raw:320x240
+python tufty_native/tcp_probe_server.py --fps 20 --profile-seconds 12 --profiles jpeg:320x240@45,raw:160x120,zlib:160x120,tiles:160x120,raw:320x240
 ```
 
 Set the PC's Wi-Fi address in `apps/tufty_tcp_probe/settings.py`, then install
