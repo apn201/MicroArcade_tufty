@@ -26,11 +26,10 @@ FRAGMENT_GAP_MS = 4
 RETRY_MS = 180
 
 
-def make_image(width, height, sequence):
-    """Moving detailed content, deliberately harder than a static menu."""
+def make_background(width, height, phase=0, title="TUFTY STREAM"):
+    """Detailed deterministic background used by both full and tile tests."""
     image = Image.new("RGB", (width, height))
     pixels = image.load()
-    phase = sequence * 3
     for y in range(height):
         for x in range(width):
             pixels[x, y] = ((x + phase) & 255,
@@ -38,7 +37,14 @@ def make_image(width, height, sequence):
                             (x * 3 + y + phase * 5) & 255)
     draw = ImageDraw.Draw(image)
     draw.rectangle((12, 12, width - 12, height - 12), outline=(255, 255, 255), width=2)
-    draw.text((20, 24), "TUFTY UDP JPEG", fill=(255, 255, 255))
+    draw.text((20, 24), title, fill=(255, 255, 255))
+    return image
+
+
+def make_image(width, height, sequence):
+    """Moving detailed content, deliberately harder than a static menu."""
+    image = make_background(width, height, sequence * 3, "TUFTY TCP STREAM")
+    draw = ImageDraw.Draw(image)
     draw.text((20, 46), "frame %d" % sequence, fill=(255, 220, 64))
     radius = 18
     cx = 40 + (sequence * 5) % max(1, width - 80)

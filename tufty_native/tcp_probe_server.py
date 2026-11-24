@@ -13,7 +13,7 @@ import struct
 import time
 import zlib
 
-from probe_server import VERSION, make_image, make_jpeg
+from probe_server import VERSION, make_background, make_image, make_jpeg
 
 
 HELLO = b"TVNC"
@@ -52,13 +52,10 @@ def make_tile_image(width, height, sequence):
     key = (width, height)
     base = _TILE_BACKGROUNDS.get(key)
     if base is None:
-        base = make_image(width, height, 0)
-        # `make_image` adds a circle. Paint a fixed background over it once;
-        # copying this finished backdrop is C-level and avoids regenerating
-        # 19,200 pixels for every tiny tile update.
-        draw = ImageDraw.Draw(base)
-        draw.rectangle((0, height // 2 - 24, width - 1, height // 2 + 24),
-                       fill=(60, 80, 115))
+        base = make_background(width, height, 0, "TUFTY DIRTY TILES")
+        # This backdrop intentionally has no moving object.  Each changed
+        # tile therefore restores the actual pixels behind the old dot rather
+        # than a synthetic flat-colour erase band.
         _TILE_BACKGROUNDS[key] = base
     image = base.copy()
     draw = ImageDraw.Draw(image)
