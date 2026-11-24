@@ -73,6 +73,8 @@ class Probe:
         self.decode_us = self.blit_us = self.present_us = 0
         self.stats_at = time.ticks_ms()
         self.last_status = None
+        self.retry_at = 0
+        self.retry_ms = 500
 
     def status(self, title, detail=""):
         message = (title, detail)
@@ -103,6 +105,7 @@ class Probe:
         self.status("TUFTY TCP PROBE", "%s:%d" % (host, port))
         self.queue(HELLO + struct.pack("<BHH", VERSION, 320, 240))
         self.hello_at = time.ticks_ms()
+        self.retry_ms = 500
 
     def close_socket(self, detail):
         if self.sock:
@@ -116,6 +119,8 @@ class Probe:
         self.tx_at = 0
         self.header_at = self.jpeg_at = self.jpeg_length = 0
         self.frame_encoding = 0
+        self.retry_at = time.ticks_add(time.ticks_ms(), self.retry_ms)
+        self.retry_ms = min(4000, self.retry_ms * 2)
         self.status("TUFTY TCP PROBE", detail)
 
     def queue(self, data):
@@ -319,8 +324,12 @@ class Probe:
         while True:
             badge.poll()
             if self.sock is None:
-                if wifi.connect():
+                if time.ticks_diff(time.ticks_ms(), self.retry_at) >= 0:
                     try:
+                        # Badgeware may return None when Wi-Fi is already
+                        # associated; continue attempting TCP after a server
+                        # restart regardless of that return value.
+                        wifi.connect()
                         self.open_socket()
                     except OSError as exc:
                         self.close_socket("connect errno %s" % getattr(exc, "errno", "?"))
