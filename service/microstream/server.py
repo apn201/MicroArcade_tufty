@@ -234,7 +234,8 @@ class StreamServer:
             self.profile.reset()
             self.release_all_keys()
             caps = " ".join(n for b, n in ((P.CAP_JPEG, "jpeg"),
-                                           (P.CAP_DEFLATE, "deflate"))
+                                           (P.CAP_DEFLATE, "deflate"),
+                                           (P.CAP_TUFTY_XRGB8888, "tufty-xrgb"))
                             if msg["caps"] & b) or "raw only"
             print("client %s:%d connected (session %d, caps: %s)" % (
                 addr[0], addr[1], self.client.session, caps))

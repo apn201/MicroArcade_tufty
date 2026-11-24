@@ -2,10 +2,10 @@
 
 The original AtomS3R terminal drew through M5GFX and used its IMU.  Tufty has
 a 320x240 RGB framebuffer, Wi-Fi and five front buttons, but no onboard IMU.
-This app keeps the wire protocol unchanged and translates streamed RGB565 into
-Tufty's native 32-bit framebuffer.
+This app accepts Tufty's native compressed framebuffer format so updates are
+fast row copies rather than per-pixel MicroPython conversions.
 
-Buttons: UP/DOWN move, A turns left, C turns right, B fires/selects.  Hold B
+Buttons: UP/DOWN move, A turns left, B turns right and fires/selects. Hold B
 for about a second to return to the kiosk menu.  A second quick B press is
 USE, exactly as it was on the one-button cabinet.
 """
@@ -43,8 +43,10 @@ PKT_KICK = 0x85
 ENC_SOLID = 0
 ENC_RAW565 = 1
 ENC_DEFLATE565 = 2
+ENC_DEFLATE_XRGB8888 = 4
 
 CAP_DEFLATE = 1 << 1
+CAP_TUFTY_XRGB8888 = 1 << 2
 
 BTN_FIRE = 1 << 0
 BTN_UP = 1 << 2
@@ -95,7 +97,6 @@ class Inputs:
         from machine import Pin
         self.a = Pin.board.BUTTON_A
         self.b = Pin.board.BUTTON_B
-        self.c = Pin.board.BUTTON_C
         self.up = Pin.board.BUTTON_UP
         self.down = Pin.board.BUTTON_DOWN
 
@@ -111,10 +112,11 @@ class Inputs:
             buttons |= BTN_DOWN
         if self.pressed(self.a):
             buttons |= BTN_LEFT
-        if self.pressed(self.c):
-            buttons |= BTN_RIGHT
         if self.pressed(self.b):
-            buttons |= BTN_FIRE
+            # B is both the original one-button cabinet's action button and
+            # the requested right-tilt direction. The kiosk consumes FIRE as
+            # select / long-press-to-menu; games receive RIGHT + FIRE.
+            buttons |= BTN_RIGHT | BTN_FIRE
         # The protocol keeps the three accelerometer fields for compatibility.
         # They are intentionally zero: controls are all physical buttons.
         return buttons, 0, 0, 0
@@ -138,7 +140,7 @@ class Terminal:
         self.framebuffer = memoryview(display)
         self.rgb565 = self._make_rgb565_lookup()
 
-        self.caps = CAP_DEFLATE if inflate else 0
+        self.caps = (CAP_DEFLATE | CAP_TUFTY_XRGB8888) if inflate else 0
         self.inputs = Inputs()
         self.sock = None
         self.recv_packet = None
@@ -151,7 +153,7 @@ class Terminal:
         # A full 320x240 raw update plus headers fits here.  Reuse it for
         # every reassembly so the garbage collector stays out of the frame
         # path.  PSRAM makes this affordable on Tufty2350.
-        self.buf = bytearray(self.width * self.height * 2 + 2048)
+        self.buf = bytearray(self.width * self.height * 4 + 2048)
         self.mv = memoryview(self.buf)
         self.rx = bytearray(1500)
         self.rx_mv = memoryview(self.rx)
@@ -345,6 +347,25 @@ class Terminal:
     def draw_rect(self, x, y, width, height, encoding, offset, n):
         if x + width > self.width or y + height > self.height or not width or not height:
             return
+        if encoding == ENC_DEFLATE_XRGB8888:
+            if inflate is None:
+                return
+            raw = inflate(bytes(self.mv[offset:offset + n]))
+            needed = width * height * 4
+            if len(raw) < needed:
+                return
+            framebuffer = self.framebuffer
+            source = 0
+            if x == 0 and y == 0 and width == self.width and height == self.height:
+                framebuffer[:needed] = raw[:needed]
+                return
+            for row in range(y, y + height):
+                target = (row * self.width + x) * 4
+                row_bytes = width * 4
+                framebuffer[target:target + row_bytes] = raw[source:source + row_bytes]
+                source += row_bytes
+            return
+
         if encoding == ENC_DEFLATE565:
             if inflate is None:
                 return

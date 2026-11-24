@@ -53,17 +53,24 @@ ENC_SOLID = 0
 ENC_RAW565 = 1
 ENC_DEFLATE565 = 2
 ENC_JPEG = 3
+# Native Tufty2350 framebuffer bytes: little-endian 0x00BBGGRR words.  This
+# avoids converting every pixel in MicroPython before the badge flushes it.
+ENC_DEFLATE_XRGB8888 = 4
 
 ENC_NAMES = {
     ENC_SOLID: "solid",
     ENC_RAW565: "raw",
     ENC_DEFLATE565: "deflate",
     ENC_JPEG: "jpeg",
+    ENC_DEFLATE_XRGB8888: "deflate-xrgb8888",
 }
 
 # Optional capabilities a client advertises in HELLO.
 CAP_JPEG = 1 << 0
 CAP_DEFLATE = 1 << 1
+CAP_TUFTY_XRGB8888 = 1 << 2
+# The Tufty capability is intentionally not in CAP_ALL: desktop viewers and
+# the original M5 client understand the common formats only.
 CAP_ALL = CAP_JPEG | CAP_DEFLATE
 
 # Game state, passed through from the source so input profiles can adapt.

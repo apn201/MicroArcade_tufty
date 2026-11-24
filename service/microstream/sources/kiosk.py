@@ -182,6 +182,7 @@ class KioskSource(Source):
         self._last_input = now_ms()
         self.neutral = None          # tilt "level" from the last long press
         self._last_move = 0
+        self._last_nav_buttons = 0
         self._frame = None
 
     # --- geometry the server has to follow --------------------------------
@@ -372,23 +373,34 @@ class KioskSource(Source):
         if self.mode != "menu" or self.pending:
             return                   # the game owns the rest of the input
 
-        # Menu navigation. The same tilt axis that walks forward in a game
-        # moves the selection here.
+        # Menu navigation. The original terminal used the same tilt axis that
+        # walks forward in a game; Tufty has no IMU, so UP/DOWN come first.
+        # Keep tilt as a fallback for the original client.
         if not self.rows:
             return
-        axis = self.tilt_kw.get("move_axis", 1)
-        move = accel[axis] if axis < len(accel) else 0
-        if self.neutral is not None and axis < len(self.neutral):
-            move -= self.neutral[axis]
-        if self.tilt_kw.get("move_invert", True):
-            move = -move
+        nav_buttons = buttons & (P.BTN_UP | P.BTN_DOWN)
+        if buttons & P.BTN_UP:
+            move = MENU_TILT + 1
+        elif buttons & P.BTN_DOWN:
+            move = -(MENU_TILT + 1)
+        else:
+            axis = self.tilt_kw.get("move_axis", 1)
+            move = accel[axis] if axis < len(accel) else 0
+            if self.neutral is not None and axis < len(self.neutral):
+                move -= self.neutral[axis]
+            if self.tilt_kw.get("move_invert", True):
+                move = -move
 
-        if abs(move) > MENU_TILT and now - self._last_move >= MENU_REPEAT_MS:
+        new_button_press = bool(nav_buttons and nav_buttons != self._last_nav_buttons)
+        if (abs(move) > MENU_TILT and
+                (new_button_press or not self._last_move or
+                 now - self._last_move >= MENU_REPEAT_MS)):
             self._last_move = now
             self._last_input = now
-            step = -1 if move > 0 else 1      # tilt forward moves up the list
+            step = -1 if move > 0 else 1      # forward / UP moves up the list
             self.selected = (self.selected + step) % len(self.rows)
             self.dirty = True
+        self._last_nav_buttons = nav_buttons
 
     def _recalibrate(self):
         if not self._press_n:

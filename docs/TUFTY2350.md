@@ -22,8 +22,8 @@ stock Tufty firmware does not expose a streamed JPEG decoder.
 | Tufty button | Arcade action |
 | --- | --- |
 | UP / DOWN | forward/back or browse menu |
-| A / C | turn left/right |
-| B | fire; select/confirm in menus |
+| A / B | turn left/right |
+| B | also fire; select/confirm in menus |
 | B twice | USE/open door |
 | Hold B | leave a kiosk game and return to the library |
 | HOME | Badgeware returns to Tufty's launcher |

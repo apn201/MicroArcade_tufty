@@ -79,6 +79,14 @@ def to_rgb565_bytes(rgb):
     return ((r << 11) | (g << 5) | b).astype(">u2").tobytes()
 
 
+def to_tufty_xrgb_bytes(rgb):
+    """RGB888 -> Tufty's little-endian 0x00BBGGRR framebuffer words."""
+    out = np.empty((rgb.shape[0], rgb.shape[1], 4), dtype=np.uint8)
+    out[:, :, 0:3] = rgb
+    out[:, :, 3] = 0
+    return out.tobytes()
+
+
 class DeviceCost:
     """What each encoding costs the *client*, not the wire.
 
@@ -213,6 +221,13 @@ class Encoder:
         # thing on the device: two bytes and a fillRect.
         if sub.size and np.array_equal(sub.min(axis=(0, 1)), sub.max(axis=(0, 1))):
             return P.ENC_SOLID, raw[:2]
+
+        # A Tufty client accepts its native framebuffer layout. Sending it
+        # directly replaces a Python loop over every incoming RGB565 pixel
+        # with C-level row copies on the badge.
+        if self.caps & P.CAP_TUFTY_XRGB8888:
+            xrgb = to_tufty_xrgb_bytes(sub)
+            return P.ENC_DEFLATE_XRGB8888, zlib.compress(xrgb, self.deflate_level)
 
         candidates = [(P.ENC_RAW565, raw)]
 
