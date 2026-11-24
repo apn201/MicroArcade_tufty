@@ -31,6 +31,7 @@ $destination = Join-Path $apps 'micro_arcade'
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 Copy-Item -LiteralPath (Join-Path $appSource '__init__.py') -Destination $destination -Force
 Copy-Item -LiteralPath (Join-Path $appSource 'README.md') -Destination $destination -Force
+Copy-Item -LiteralPath (Join-Path $appSource 'icon.png') -Destination $destination -Force
 
 $settings = Join-Path $destination 'settings.py'
 if ($ForceSettings -or -not (Test-Path -LiteralPath $settings)) {

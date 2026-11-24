@@ -23,6 +23,7 @@ __pycache__/
 *.jpg
 *.png
 !docs/**/*.png
+!client/tufty_app/micro_arcade/icon.png
 
 # build products (new layout)
 server/doom-source
