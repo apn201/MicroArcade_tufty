@@ -26,7 +26,7 @@ FRAGMENT_GAP_MS = 4
 RETRY_MS = 180
 
 
-def make_jpeg(width, height, quality, sequence):
+def make_image(width, height, sequence):
     """Moving detailed content, deliberately harder than a static menu."""
     image = Image.new("RGB", (width, height))
     pixels = image.load()
@@ -45,6 +45,11 @@ def make_jpeg(width, height, quality, sequence):
     cy = height // 2
     draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius),
                  fill=(20, 20, 20), outline=(0, 255, 255), width=3)
+    return image
+
+
+def make_jpeg(width, height, quality, sequence):
+    image = make_image(width, height, sequence)
     data = io.BytesIO()
     image.save(data, format="JPEG", quality=quality, optimize=True, subsampling=2)
     return data.getvalue()

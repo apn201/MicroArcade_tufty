@@ -24,31 +24,32 @@ for Tufty only.  The PC service gets a separate `tufty_service` entry point;
 the Atom/M5 service and protocol are not compatibility constraints.
 
 ```
-PC game source -> Tufty JPEG encoder -> UDP/20002 paced latest-frame stream
-                                             |
-Tufty buttons <------ compact input records --+
-                                             |
-Badgeware socket -> C-backed JPEG load -> screen.blit -> display.update
+PC game source -> changed native XRGB rectangles -> TCP/20002 latest frame
+                                                   |
+Tufty buttons <----------- compact input records --+
+                                                   |
+Badgeware socket -> direct C-level `screen.raw` copy -> display.update
 ```
 
-UDP/20002 is deliberate: it is the only known working badge-to-PC route on
-this Windows setup.  The server holds one frame, paces its fragments and waits
-for its acknowledgement before producing another, so a slow badge drops stale
-source frames rather than accumulating video latency.
+TCP/20002 is deliberate: UDP/20002 proved the route but lost multi-datagram
+frames. The server holds one latest frame and waits for its acknowledgement
+before producing another, so a slow badge drops stale source frames rather
+than accumulating latency.
 
 ## Measured milestones
 
 1. Install a safe Tufty diagnostic app, not a game client.  It confirms the
    exact firmware version, `screen.raw` length/format, button masks, Wi-Fi
    throughput, JPEG decode time, blit time and display presentation time.
-2. Add a native 320 x 240 JPEG viewer over localhost/Wi-Fi with a synthetic
-   source.  Record mean, p95 and worst frame time plus input-to-server delay.
-3. Connect the viewer to the game menu only.  Verify Up/Down navigation,
+2. Benchmark JPEG, direct XRGB and deflated XRGB at both 320x240 and Tufty's
+   pixel-doubled 160x120. Record mean, p95 and worst frame time plus
+   input-to-server delay. Use JPEG only where its measured cost wins.
+3. Connect the direct-rectangle viewer to the game menu only. Verify Up/Down navigation,
    B-select and hold-B return-to-menu with a server input trace.
-4. Connect the game sources and tune JPEG quality/target rate from the actual
-   p95 measurement.  20 fps is accepted only when 50 ms p95 end-to-end is
-   demonstrated on the badge; otherwise the measured sustainable rate is the
-   configured rate.
+4. Connect the game sources and select raw, deflate or static JPEG rectangles
+   from the actual p95 measurement. 20 fps is accepted only when 50 ms p95
+   end-to-end is demonstrated on the badge; otherwise the measured sustainable
+   rate is the configured rate.
 
 ## Delivery safeguards
 

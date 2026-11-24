@@ -11,8 +11,9 @@ import argparse
 import socket
 import struct
 import time
+import zlib
 
-from probe_server import VERSION, make_jpeg
+from probe_server import VERSION, make_image, make_jpeg
 
 
 HELLO = b"TVNC"
@@ -20,11 +21,16 @@ HELLO_ACK = b"TVNA"
 FRAME = b"TFRA"
 ACK = ord("A")
 INPUT = ord("I")
+ENC_JPEG = 1
+ENC_XRGB = 2
+ENC_DEFLATE_XRGB = 3
 
 
 def profile_label(profile):
-    width, height, quality = profile
-    return "%dx%d@%d" % (width, height, quality)
+    encoding, width, height, quality = profile
+    name = ("jpeg", "raw", "zlib")[encoding - 1]
+    return "%s:%dx%d%s" % (name, width, height,
+                              ("@%d" % quality) if encoding == ENC_JPEG else "")
 
 
 def recv_exact(sock, size):
@@ -65,11 +71,15 @@ class ProbeServer:
         while True:
             started = time.monotonic()
             sequence = (sequence + 1) & 0xffff
-            frame_width, frame_height, quality = self.profiles[profile_index]
-            jpeg = make_jpeg(frame_width, frame_height, quality, sequence)
-            client.sendall(FRAME + struct.pack("<HHHI", sequence, frame_width,
-                                               frame_height, len(jpeg)) + jpeg)
-            bytes_sent += len(jpeg)
+            encoding, frame_width, frame_height, quality = self.profiles[profile_index]
+            if encoding == ENC_JPEG:
+                payload = make_jpeg(frame_width, frame_height, quality, sequence)
+            else:
+                raw = make_image(frame_width, frame_height, sequence).tobytes("raw", "RGBX")
+                payload = zlib.compress(raw, 1) if encoding == ENC_DEFLATE_XRGB else raw
+            client.sendall(FRAME + struct.pack("<BHHHI", encoding, sequence, frame_width,
+                                               frame_height, len(payload)) + payload)
+            bytes_sent += len(payload)
 
             # The stream contains compact ACK and input records.  Inputs can
             # precede an ACK; only the matching ACK advances video.
@@ -96,7 +106,7 @@ class ProbeServer:
             if now - profile_started >= self.profile_seconds:
                 elapsed = now - profile_started
                 print("profile %s: delivered %.1f fps %.1f kB/s frame %.1f kB client decode/blit/present %.1f/%.1f/%.1fms inputs %d" %
-                      (profile_label((frame_width, frame_height, quality)),
+                      (profile_label((encoding, frame_width, frame_height, quality)),
                        completed / elapsed, bytes_sent / 1024.0 / elapsed,
                        bytes_sent / 1024.0 / completed,
                        decode_sum / 1000.0 / completed,
@@ -104,7 +114,7 @@ class ProbeServer:
                        present_sum / 1000.0 / completed, inputs))
                 completed = bytes_sent = inputs = 0
                 decode_sum = blit_sum = present_sum = 0
-                profile_index = (profile_index + 1) % len(self.qualities)
+                profile_index = (profile_index + 1) % len(self.profiles)
                 profile_started = now
                 print("profile %s for %ds" %
                       (profile_label(self.profiles[profile_index]), self.profile_seconds))
@@ -138,7 +148,7 @@ def main():
     ap.add_argument("--qualities", default="",
                     help="comma-separated JPEG quality test suite; overrides --quality")
     ap.add_argument("--profiles", default="",
-                    help="comma-separated source-size@quality tests, for example 320x240@45,160x120@30")
+                    help="comma-separated jpeg:size@quality, raw:size or zlib:size tests")
     ap.add_argument("--profile-seconds", type=int, default=12,
                     help="seconds to measure each quality profile")
     args = ap.parse_args()
@@ -147,13 +157,24 @@ def main():
     if args.profiles:
         profiles = []
         for value in args.profiles.split(","):
-            dimensions, quality = value.strip().rsplit("@", 1)
+            kind, dimensions = value.strip().split(":", 1)
+            kind = kind.lower()
+            if kind not in ("jpeg", "raw", "zlib"):
+                ap.error("profile type must be jpeg, raw or zlib")
+            if "@" in dimensions:
+                dimensions, quality = dimensions.rsplit("@", 1)
+            else:
+                quality = "0"
+            if kind == "jpeg" and not int(quality):
+                ap.error("jpeg profile needs @quality")
             frame_width, frame_height = (int(n) for n in dimensions.lower().split("x", 1))
-            profiles.append((frame_width, frame_height, int(quality)))
+            profiles.append(((ENC_JPEG, ENC_XRGB, ENC_DEFLATE_XRGB)[("jpeg", "raw", "zlib").index(kind)],
+                             frame_width, frame_height, int(quality)))
     else:
-        profiles = [(width, height, quality) for quality in (qualities or [args.quality])]
+        profiles = [(ENC_JPEG, width, height, quality) for quality in (qualities or [args.quality])]
     if any(frame_width < 1 or frame_width > width or frame_height < 1 or frame_height > height
-           or quality < 1 or quality > 95 for frame_width, frame_height, quality in profiles):
+           or (encoding == ENC_JPEG and (quality < 1 or quality > 95))
+           for encoding, frame_width, frame_height, quality in profiles):
         ap.error("profiles must fit the canvas and use JPEG quality 1..95")
     ProbeServer(args.host, args.port, width, height, args.fps, profiles,
                 args.profile_seconds).run()
