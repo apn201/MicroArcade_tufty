@@ -78,10 +78,9 @@ def main():
     net.add_argument("--keyframe-ms", type=int,
                      default=env("KEYFRAME_MS", 3000, int),
                      help="send a full frame at least this often")
-    net.add_argument("--frag-gap", type=int, default=env("FRAG_GAP", -1, int),
-                     help="ms between the fragments of one update; -1 sends "
-                          "them all at once. This is the default for Tufty's "
-                          "small 160x120 updates, which fit its receive buffer")
+    net.add_argument("--frag-gap", type=int, default=env("FRAG_GAP", 4, int),
+                     help="ms between UDP fragments (default: 4; required by "
+                          "Tufty's shallow MicroPython receive queue)")
     net.add_argument("--no-fit-datagram", dest="fit_datagram",
                      action="store_false",
                      help="do not trade JPEG quality to keep an update inside "
@@ -91,15 +90,15 @@ def main():
                      help="ms to wait for an acknowledgement before sending "
                           "anyway; 0 adapts to the measured round trip. This "
                           "is how long the picture freezes after a lost update")
-    net.add_argument("--window", type=int, default=env("WINDOW", 1, int),
+    net.add_argument("--window", type=int, default=env("WINDOW", 0, int),
                      help="updates allowed in flight before waiting for the "
                           "client to catch up (0 disables flow control)")
 
     vid = ap.add_argument_group("video")
-    vid.add_argument("--size", default=env("SIZE", "160x120"),
-                     help="output size (default: 160x120, hardware-scaled by Tufty)")
+    vid.add_argument("--size", default=env("SIZE", "320x240"),
+                     help="output size (default: Tufty's native 320x240)")
     vid.add_argument("--fps", type=int, default=env("FPS", 20, int),
-                     help="target frame rate (default: 20 on Tufty's fast scaled mode)")
+                     help="target frame rate (default: 20; actual rate follows the source and link)")
     vid.add_argument("--quality", type=int, default=env("QUALITY", 55, int),
                      help="JPEG quality")
     vid.add_argument("--chroma444", action="store_true",

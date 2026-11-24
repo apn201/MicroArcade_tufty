@@ -67,10 +67,12 @@ class Config:
         # DOOM frame from three fragments to two. Every fragment is another
         # chance for the device to miss one.
         self.frag = 1400
-        # How many updates may be unacknowledged at once. The device is blind
-        # while it decodes, so pipelining more than this just overflows lwIP's
-        # UDP queue and nothing completes at all.
-        self.window = 1
+        # How many updates may be unacknowledged at once.  Zero means send the
+        # newest complete update without waiting for an acknowledgement.  That
+        # is the right policy for Tufty: an acknowledgement is useful for
+        # delta compression, but must never turn one lost UDP fragment into a
+        # multi-second freeze.
+        self.window = 0
         # How long to wait for an acknowledgement before sending anyway. This
         # is the length of the freeze after a lost update, so a fixed generous
         # value is exactly wrong: on a quiet LAN (round trip ~10ms) 300ms is
@@ -82,7 +84,10 @@ class Config:
         # Milliseconds between the fragments of one update. Devices whose
         # socket holds a single datagram drop anything that arrives while they
         # are still holding the previous one.
-        self.frag_gap_ms = -1
+        # Tufty's MicroPython UDP receive queue is shallow.  Sending a burst
+        # of fragments made it lose a fragment, never complete the frame, and
+        # consequently never send the input/ack packet.  Pace the fragments.
+        self.frag_gap_ms = 4
         # Trade JPEG quality to keep an update inside one datagram.
         self.fit_datagram = True
         # Even with acknowledged references, a periodic full frame is cheap
@@ -473,7 +478,10 @@ class StreamServer:
         if self.tx_queue:
             return False
 
-        over_window = self.in_flight() >= self.cfg.window
+        # ``window == 0`` is documented as flow control disabled.  Treating
+        # it as ``in_flight >= 0`` did the exact opposite and was the cause of
+        # the prolonged stalls in the Tufty build.
+        over_window = self.cfg.window > 0 and self.in_flight() >= self.cfg.window
         if over_window and now - self.last_sent_ms < self.ack_timeout():
             self.blocked += 1
             return False

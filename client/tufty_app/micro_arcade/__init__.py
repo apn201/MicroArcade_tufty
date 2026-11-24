@@ -14,7 +14,6 @@ import gc
 import socket
 import struct
 import time
-from array import array
 
 import network
 
@@ -86,7 +85,7 @@ inflate, inflate_name = _find_inflate()
 
 
 class Inputs:
-    """Tufty's five front buttons, read as active-low Pin objects.
+    """Tufty's physical controls through the official Badgeware input API.
 
     HOME deliberately is not consumed: Badgeware owns it and returns the app
     to the launcher.  That leaves an always-available escape hatch even if a
@@ -94,35 +93,18 @@ class Inputs:
     """
 
     def __init__(self):
-        from machine import Pin
-        self.a = Pin.board.BUTTON_A
-        self.b = Pin.board.BUTTON_B
-        self.up = Pin.board.BUTTON_UP
-        self.down = Pin.board.BUTTON_DOWN
-        self.ids = ((self.a, BUTTON_A, BTN_LEFT),
-                    (self.b, BUTTON_B, BTN_RIGHT | BTN_FIRE),
-                    (self.up, BUTTON_UP, BTN_UP),
-                    (self.down, BUTTON_DOWN, BTN_DOWN))
-
-    @staticmethod
-    def pressed(pin):
-        return not pin.value()
+        self.ids = ((BUTTON_A, BTN_LEFT),
+                    (BUTTON_B, BTN_RIGHT | BTN_FIRE),
+                    (BUTTON_UP, BTN_UP),
+                    (BUTTON_DOWN, BTN_DOWN))
 
     def read(self):
-        # Badgeware's input poller handles the badge's debouncing and shared
-        # interrupt line. The direct Pin fallback keeps this app compatible
-        # with firmware builds that expose only raw pin state.
-        try:
-            badge.poll()
-        except Exception:
-            pass
+        # ``badge.poll`` updates _input.held; reading raw Pin values bypasses
+        # that debouncer and was the source of unreliable held/repeat input.
+        badge.poll()
         buttons = 0
-        for pin, button_id, bit in self.ids:
-            try:
-                down = badge.held(button_id)
-            except Exception:
-                down = self.pressed(pin)
-            if down:
+        for button_id, bit in self.ids:
+            if badge.held(button_id):
                 buttons |= bit
         # The protocol keeps the three accelerometer fields for compatibility.
         # They are intentionally zero: controls are all physical buttons.
@@ -132,10 +114,9 @@ class Inputs:
 class Terminal:
     def __init__(self):
         # Badgeware initialises these globals before launching an app.
-        # LORES is a hardware-scaled 160x120 framebuffer. It fills the same
-        # 320x240 panel as HIRES but cuts streaming work by four, enabling the
-        # 20fps arcade profile over the badge's MicroPython Wi-Fi stack.
-        self.full_res = getattr(settings, "FULL_RES", False)
+        # The port is native 320x240 by default.  LORES remains an explicit
+        # compatibility option, not an unadvertised server/client mismatch.
+        self.full_res = getattr(settings, "FULL_RES", True)
         badge.mode((HIRES if self.full_res else LORES) | VSYNC)
         display.set_framerate(getattr(settings, "DISPLAY_FPS", 30))
         self.width = display.WIDTH
@@ -150,8 +131,6 @@ class Terminal:
         # Unlike CPython's memoryview it does not implement .cast(), so RGB
         # words are written with struct.pack_into below.
         self.framebuffer = memoryview(display)
-        self.rgb565 = self._make_rgb565_lookup()
-
         self.caps = (CAP_DEFLATE | CAP_TUFTY_XRGB8888) if inflate else 0
         self.inputs = Inputs()
         self.sock = None
@@ -184,20 +163,6 @@ class Terminal:
         self.frames = self.bytes = self.rects = 0
         self.draw_us = self.abandoned = self.frags = 0
         self.stats_at = 0
-
-    @staticmethod
-    def _make_rgb565_lookup():
-        """Pre-expand RGB565 once; rectangle copies then do table lookups."""
-        # MicroPython's array type is deliberately smaller than CPython's and
-        # does not guarantee sequence multiplication, so grow it explicitly.
-        table = array("I")
-        append = table.append
-        for value in range(65536):
-            red = (value >> 8) & 0xF8
-            green = (value >> 3) & 0xFC
-            blue = (value << 3) & 0xF8
-            append(red | (green << 8) | (blue << 16))
-        return table
 
     def status(self, line1, line2=""):
         screen.pen = color.rgb(0, 0, 0)
@@ -387,7 +352,8 @@ class Terminal:
         elif encoding == ENC_SOLID:
             if n < 2:
                 return
-            pixel = self.rgb565[(self.buf[offset] << 8) | self.buf[offset + 1]]
+            value = (self.buf[offset] << 8) | self.buf[offset + 1]
+            pixel = ((value >> 8) & 0xF8) | ((value >> 3) & 0xFC) << 8 | ((value << 3) & 0xF8) << 16
             framebuffer = self.framebuffer
             for row in range(y, y + height):
                 first = (row * self.width + x) * 4
@@ -403,15 +369,15 @@ class Terminal:
         needed = width * height * 2
         if len(raw) < needed:
             return
-        table = self.rgb565
         framebuffer = self.framebuffer
         source = 0
         for row in range(y, y + height):
             target = (row * self.width + x) * 4
             stop = source + width * 2
             while source < stop:
-                struct.pack_into("<I", framebuffer, target,
-                                 table[(raw[source] << 8) | raw[source + 1]])
+                value = (raw[source] << 8) | raw[source + 1]
+                pixel = ((value >> 8) & 0xF8) | ((value >> 3) & 0xFC) << 8 | ((value << 3) & 0xF8) << 16
+                struct.pack_into("<I", framebuffer, target, pixel)
                 source += 2
                 target += 4
 
