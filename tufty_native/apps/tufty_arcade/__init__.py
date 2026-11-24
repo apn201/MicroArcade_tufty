@@ -27,6 +27,7 @@ ACK = ord("A")
 INPUT = ord("I")
 ENC_XRGB = 2
 ENC_XRGB_TILES = 4
+ENC_HEARTBEAT = 5
 HEADER_BYTES = 15
 WIDTH, HEIGHT = 160, 120
 MAX_PAYLOAD = WIDTH * HEIGHT * 4 + 512
@@ -34,6 +35,7 @@ INPUT_PERIOD_MS = 33
 HELLO_TIMEOUT_MS = 4000
 RETRY_MIN_MS = 500
 RETRY_MAX_MS = 4000
+SERVER_SILENCE_MS = 3000
 
 BTN_B = 1 << 0
 BTN_A = 1 << 1
@@ -70,6 +72,7 @@ class Arcade:
         self.retry_ms = RETRY_MIN_MS
         self.retry_at = time.ticks_ms()
         self.hello_at = 0
+        self.last_rx = time.ticks_ms()
         self.last_status = None
         self.frames = self.rx_bytes = self.blit_us = self.present_us = 0
         self.stats_at = time.ticks_ms()
@@ -143,6 +146,7 @@ class Arcade:
         self.reset_parser()
         self.queue(HELLO + struct.pack("<BHH", VERSION, 320, 240))
         self.hello_at = time.ticks_ms()
+        self.last_rx = self.hello_at
         self.status("MICRO ARCADE", "opening %s:%d" % (host, port))
 
     def pump_tx(self):
@@ -204,6 +208,10 @@ class Arcade:
                    time.ticks_diff(t1, t0), time.ticks_diff(t2, t1)))
         self.reset_parser()
 
+    def finish_heartbeat(self):
+        self.queue(bytes((ACK,)) + struct.pack("<HIII", self.frame_id, 0, 0, 0))
+        self.reset_parser()
+
     def handle_header(self):
         if not self.connected:
             if self.header[:4] != HELLO_ACK or self.header[4] != VERSION:
@@ -223,10 +231,19 @@ class Arcade:
             return
         self.frame_encoding, self.frame_id, width, height, self.payload_length = struct.unpack_from(
             "<BHHHI", self.header, 4)
-        if (self.frame_encoding not in (ENC_XRGB, ENC_XRGB_TILES) or
-                (width, height) != (WIDTH, HEIGHT) or not self.payload_length or
+        if (self.frame_encoding not in (ENC_XRGB, ENC_XRGB_TILES, ENC_HEARTBEAT) or
+                (width, height) != (WIDTH, HEIGHT) or
                 self.payload_length > MAX_PAYLOAD):
             self.schedule_retry("invalid frame")
+            return
+        if self.frame_encoding == ENC_HEARTBEAT:
+            if self.payload_length:
+                self.schedule_retry("bad heartbeat")
+                return
+            self.finish_heartbeat()
+            return
+        if not self.payload_length:
+            self.schedule_retry("empty frame")
             return
         if self.frame_encoding == ENC_XRGB and self.payload_length != WIDTH * HEIGHT * 4:
             self.schedule_retry("bad keyframe")
@@ -258,6 +275,7 @@ class Arcade:
             if count == 0:
                 self.schedule_retry("server restarted")
                 return
+            self.last_rx = time.ticks_ms()
             if not self.connected:
                 self.header_at += count
                 if self.header_at == 9:
@@ -310,6 +328,13 @@ class Arcade:
                 if (not self.connected and
                         time.ticks_diff(time.ticks_ms(), self.hello_at) > HELLO_TIMEOUT_MS):
                     self.schedule_retry("waiting for hello")
+                elif (self.connected and
+                      time.ticks_diff(time.ticks_ms(), self.last_rx) > SERVER_SILENCE_MS):
+                    # A process kill or network change does not always result
+                    # in a prompt TCP FIN on the Pico. The server emits a
+                    # one-byte-cost heartbeat while idle; missing three is a
+                    # deterministic reconnect trigger instead of a reboot.
+                    self.schedule_retry("server timeout")
             if getattr(settings, "DEBUG", True):
                 self.report()
             time.sleep_ms(1)

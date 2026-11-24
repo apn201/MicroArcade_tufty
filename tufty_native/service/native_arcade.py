@@ -25,8 +25,10 @@ INPUT = ord("I")
 
 ENC_XRGB = 2
 ENC_XRGB_TILES = 4
+ENC_HEARTBEAT = 5
 TILE_SIZE = 20
 HEADER_BYTES = 15
+HEARTBEAT_MS = 1000
 
 NATIVE_B = 1 << 0
 NATIVE_A = 1 << 1
@@ -122,7 +124,9 @@ class NativeArcadeServer:
         self.sequence = 0
         self.last_keyframe = 0
         self.held_keys = set()
+        self.last_native_buttons = 0
         self.next_frame = time.monotonic()
+        self.last_wire_ms = 0
         self.last_stats = time.monotonic()
         self.sent = self.acked = self.bytes_sent = self.inputs = 0
 
@@ -171,6 +175,7 @@ class NativeArcadeServer:
         self.tx_at = 0
         self.force_keyframe()
         self.release_keys()
+        self.last_native_buttons = 0
         self.source.set_raw_input(0, (0, 0, 0))
         print("client disconnected: %s" % reason)
 
@@ -235,6 +240,13 @@ class NativeArcadeServer:
 
     def apply_buttons(self, native_bits):
         buttons = map_buttons(native_bits)
+        # The reel is cabinet attract mode rather than active play: one B
+        # press advances immediately.  Passing it through still preserves the
+        # global hold-B-to-menu gesture in KioskSource.
+        if (native_bits & NATIVE_B and not (self.last_native_buttons & NATIVE_B) and
+                getattr(self.source, "mode", None) == "reel"):
+            self.source.next_title()
+        self.last_native_buttons = native_bits
         self.source.set_raw_input(buttons, (0, 0, 0))
         want = self.active_profile().held_keys(buttons, (0, 0, 0), self.state, now_ms())
         pressed = want - self.held_keys
@@ -311,6 +323,7 @@ class NativeArcadeServer:
         else:
             payload = changed_tile_payload(self.reference, raw, self.width, self.height, self.tile)
             if payload[0] == 0:
+                self.send_heartbeat(now)
                 return
             encoding = ENC_XRGB_TILES
         self.sequence = (self.sequence + 1) & 0xFFFF
@@ -321,8 +334,19 @@ class NativeArcadeServer:
         self.reference = raw
         self.sent += 1
         self.bytes_sent += len(payload)
+        self.last_wire_ms = now
         if keyframe:
             self.last_keyframe = now
+
+    def send_heartbeat(self, now):
+        """Prove a quiet server is alive and give the badge a watchdog edge."""
+        if now - self.last_wire_ms < HEARTBEAT_MS or self.tx or len(self.pending) >= self.window:
+            return
+        self.sequence = (self.sequence + 1) & 0xFFFF
+        self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_HEARTBEAT, self.sequence,
+                                              self.width, self.height, 0))
+        self.pending[self.sequence] = None
+        self.last_wire_ms = now
 
     def report(self, now):
         elapsed = now - self.last_stats
