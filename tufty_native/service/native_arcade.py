@@ -25,7 +25,6 @@ INPUT = ord("I")
 
 ENC_XRGB = 2
 ENC_XRGB_TILES = 4
-ENC_HEARTBEAT = 5
 TILE_SIZE = 20
 HEADER_BYTES = 15
 HEARTBEAT_MS = 1000
@@ -343,8 +342,11 @@ class NativeArcadeServer:
         if now - self.last_wire_ms < HEARTBEAT_MS or self.tx or len(self.pending) >= self.window:
             return
         self.sequence = (self.sequence + 1) & 0xFFFF
-        self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_HEARTBEAT, self.sequence,
-                                              self.width, self.height, 0))
+        # A zero-tile update is a no-op which every already-installed native
+        # client understands.  Do not introduce a new wire encoding for a
+        # heartbeat until all badges have received the corresponding client.
+        self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_XRGB_TILES, self.sequence,
+                                              self.width, self.height, 1) + b"\x00")
         self.pending[self.sequence] = None
         self.last_wire_ms = now
 
