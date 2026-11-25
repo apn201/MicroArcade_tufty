@@ -67,12 +67,10 @@ class Config:
         # DOOM frame from three fragments to two. Every fragment is another
         # chance for the device to miss one.
         self.frag = 1400
-        # How many updates may be unacknowledged at once.  Zero means send the
-        # newest complete update without waiting for an acknowledgement.  That
-        # is the right policy for Tufty: an acknowledgement is useful for
-        # delta compression, but must never turn one lost UDP fragment into a
-        # multi-second freeze.
-        self.window = 0
+        # Send one complete update at a time.  With paced fragments, Tufty
+        # acknowledges each completed frame; limiting the window prevents a
+        # slow decode from becoming a growing seconds-long display backlog.
+        self.window = 1
         # How long to wait for an acknowledgement before sending anyway. This
         # is the length of the freeze after a lost update, so a fixed generous
         # value is exactly wrong: on a quiet LAN (round trip ~10ms) 300ms is

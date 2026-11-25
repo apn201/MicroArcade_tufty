@@ -90,7 +90,7 @@ def main():
                      help="ms to wait for an acknowledgement before sending "
                           "anyway; 0 adapts to the measured round trip. This "
                           "is how long the picture freezes after a lost update")
-    net.add_argument("--window", type=int, default=env("WINDOW", 0, int),
+    net.add_argument("--window", type=int, default=env("WINDOW", 1, int),
                      help="updates allowed in flight before waiting for the "
                           "client to catch up (0 disables flow control)")
 

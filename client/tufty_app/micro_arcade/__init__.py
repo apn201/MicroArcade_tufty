@@ -125,12 +125,11 @@ class Terminal:
         if (self.width, self.height) != expected:
             raise RuntimeError("Tufty display mode is unavailable")
 
-        # Tufty's framebuffer stores 0x00BBGGRR words.  The driver converts
-        # those words to panel-native RGB565 in C while flushing the display.
-        # Tufty's MicroPython exposes this as a writable byte memoryview.
-        # Unlike CPython's memoryview it does not implement .cast(), so RGB
-        # words are written with struct.pack_into below.
-        self.framebuffer = memoryview(display)
+        # ``memoryview(display)`` is a *32-bit-pixel* view, not a byte view.
+        # Assigning RGB bytes to it therefore walks the buffer at the wrong
+        # stride and produces coloured horizontal bands.  PicoVector's
+        # documented ``screen.raw`` is the matching RGBA8888 byte view.
+        self.framebuffer = screen.raw
         self.caps = (CAP_DEFLATE | CAP_TUFTY_XRGB8888) if inflate else 0
         self.inputs = Inputs()
         self.sock = None
