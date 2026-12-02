@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 10
+CODEC_VERSION = 11
 
 import time
 try:
@@ -803,12 +803,16 @@ def _c1_go(ctx, job, buf_addr=0, pitch=0):
     m[c1["job"]] = 3                         # KIND_GENERIC_FN
     asm["dmb"]()
     order = [c1["go"]] if c1.get("go_known") else list(c1["pair"])
+    resev = ctx.cfg.get("c1_resev", True)
     for go in order:
         old = m[go] & 0xFFFFFFFF
         m[go] = (old + 1) & 0xFFFFFFFF
+        ctx.c1_t_go = m[0x400B0028] & 0xFFFFFFFF
         asm["dmb_sev"]()
         t0 = time.ticks_us()
         while (m[pa + 8] & 0xFFFFFFFF) == started:
+            if resev:
+                asm["dmb_sev"]()          # p008: a single SEV seemed to be lost
             if time.ticks_diff(time.ticks_us(), t0) > 50000:
                 break
         if (m[pa + 8] & 0xFFFFFFFF) != started:
@@ -903,10 +907,22 @@ def c_c1_info(src, n, dst, ctx):
     out["ping_counter"] = m[pa + 32]
     out["ping_us"] = m[pa + 36]
     out["entry"] = hex(ctx.c1_entry)
-    t0 = time.ticks_us()
-    _c1_go(ctx, 0)
-    _c1_wait(ctx)
-    out["dispatch_roundtrip_us"] = time.ticks_diff(time.ticks_us(), t0)
+    for label, resev in (("single_sev", False), ("repeat_sev", True)):
+        ctx.cfg["c1_resev"] = resev
+        trips, wakes = [], []
+        for _ in range(8):
+            t0 = time.ticks_us()
+            _c1_go(ctx, 0)
+            wakes.append(((m[pa + 52] & 0xFFFFFFFF) - ctx.c1_t_go) & 0xFFFFFFFF)
+            _c1_wait(ctx)
+            trips.append(time.ticks_diff(time.ticks_us(), t0))
+        out[label + "_trip_us"] = trips
+        out[label + "_wake_us"] = wakes
+    ctx.cfg["c1_resev"] = True
+    for job in (1, 2):
+        _c1_go(ctx, job, ctx.back_addr[0], ctx.back_pitch[0])
+        _c1_wait(ctx)
+        out["present_job%d_core1_us" % job] = m[pa + 36] & 0xFFFFFFFF
     out["ping_counter2"] = m[pa + 32]
     raise RuntimeError("C1INFO " + json.dumps(out))
 

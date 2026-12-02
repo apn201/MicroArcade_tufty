@@ -40,6 +40,7 @@ typedef struct {
     volatile uint32_t pitch;      // 40 source row pitch in pixels
     uint32_t dma_ch;              // 44 the display driver's DMA channel
     uint32_t line0;               // 48 two line buffers of 2*height words each
+    volatile uint32_t t_start;    // 52 TIMER0 low word when the job began
 } params_t;
 
 #define DMA_BASE  0x50000000u
@@ -136,8 +137,9 @@ static void present_dma(params_t *p) {
 }
 
 void core1_job(params_t *p) {
-    p->started = p->started + 1;
     uint32_t t0 = REG(TIMER0_RAWL);
+    p->t_start = t0;
+    p->started = p->started + 1;
     if (p->job == 1) {
         present_cpu(p);
     } else if (p->job == 2) {
