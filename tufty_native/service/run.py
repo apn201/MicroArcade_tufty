@@ -4,7 +4,8 @@
     python tufty_native/service/run.py --source kiosk
 
 The PC game engines and library format are shared with the established
-service, but this launcher speaks only the native Tufty TCP/tile protocol.
+service, but this launcher speaks only the native Tufty TCP protocol: PNG8
+frames to a v2 badge app, raw tiles to a v1 one.
 """
 
 import argparse
@@ -80,7 +81,8 @@ def main():
     parser.add_argument("--reel", action="store_true")
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=20002)
-    parser.add_argument("--fps", type=int, default=20)
+    parser.add_argument("--fps", type=int, default=60,
+                        help="frame rate cap; a v2 badge decodes ~53 fps at 160x120")
     parser.add_argument("--tile", type=int, default=20)
     parser.add_argument("--window", type=int, default=2)
     parser.add_argument("--keyframe-ms", type=int, default=2500)

@@ -13,6 +13,9 @@ if (-not (Test-Path (Join-Path $Drive "apps"))) { throw "$Drive is not a Badgewa
 
 New-Item -ItemType Directory -Force -Path $target | Out-Null
 Copy-Item (Join-Path $source "__init__.py") (Join-Path $target "__init__.py") -Force
+Copy-Item (Join-Path $source "core1.py") (Join-Path $target "core1.py") -Force
+# The core 1 job, built with zig from tufty_native/bench/core1 (build.py).
+Copy-Item (Join-Path $root "bench\core1\core1.bin") (Join-Path $target "core1.bin") -Force
 $localSettings = Join-Path $source "settings.py"
 $settingsSource = if (Test-Path $localSettings) { $localSettings } else { Join-Path $source "settings.example.py" }
 $settingsTarget = Join-Path $target "settings.py"
