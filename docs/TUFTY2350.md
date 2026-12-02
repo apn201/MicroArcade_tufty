@@ -28,8 +28,15 @@ This is the only supported device target for this checkout.
    ```
 
 The client reconnects automatically when this TCP server is started or
-restarted. It receives a full 160x120 raw keyframe after every reconnect
-before dirty-tile updates resume.
+restarted. Frames arrive as 256-colour PNGs; core 1 presents them while core
+0 decodes the next one, and the status screen shows **core1 on**. The
+installer copies `core1.py` and `core1.bin` alongside the app.
+
+For modern games, run Tufty Cast instead of the service (same port):
+
+```powershell
+python .\tufty_native\capture\app.py
+```
 
 Controls: A left, C right, B fire/select, UP/DOWN forward/back or menu
 navigation, hold B to leave a game.

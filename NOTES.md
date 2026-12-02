@@ -143,6 +143,24 @@ The same way, straight from the collection, fourteen of fifteen full-motion vide
 
 Retromaker's arcade cabinet from Printables, modified to fit. Printed on a Prusa M4S, sides in wood-toned PLA, the rest black. Small enough to hold between two fingers.
 
+## Tufty 2350: borrowing the second core
+
+The same rule applied again: measure the device first. A bench (`tufty_native/bench`) pushes test packages to the badge over TCP. It also pushes the decoders themselves, so iterating on one needs no reinstall. The badge reports timings and a framebuffer CRC, and a CPython fake badge runs the real app first so that a fast but wrong decoder cannot pass. Eleven packages later:
+
+- **The link:** 400–700 kB/s with a weak signal (−80 dBm). A 1 ms sleep in the badge loop cost about 40% of it. lwIP already holds a frame of 5 KB or less while the badge is busy drawing; a larger one stalls.
+- **The codec:** a 256-colour PNG (the C inflate inside PNGDEC) beats everything else per millisecond. MicroPython's `deflate` needs 27 ms for the same data, and JPEG decode costs about 16 ms at any quality.
+- **The display:** `display.update()` sends 153 KB over an 8-bit bus capped at 44 MHz. `display.set_max_pio_clock()` raises the cap. The numbers improved up to 125 MHz, but the panel showed junk: dropped bytes, colours swapped, the picture doubled on the left. Judged by eye with a button test, 50 MHz is clean and 55.6 MHz is not. The lesson: a benchmark that cannot see the screen will happily report garbage as fast.
+
+That left the badge doing receive, decode and present one after another. Badgeware has no `_thread`, and core 1 ignored the boot ROM launch handshake, because it was busy. PicoVector is built with `PV_DUAL_CORE`, and its core 1 worker sleeps on WFE until a static counter changes, then calls `pv_job.gen_fn()`. There is no symbol table. Every large blit is exactly one job, though, so diffing SRAM around a few blits finds the counters. In this firmware they sit on either side of the 24-byte job struct. Planting our own function there runs it on core 1. The function is 722 bytes of position-independent C built with zig: it converts a back buffer to RGB565 and feeds the display PIO through the driver's DMA channel.
+
+Three traps on the way:
+
+1. **PSRAM.** With code and back buffers in a heap `bytearray`, a present took 43 ms. The heap is in PSRAM, and the panel's column order missed the XIP cache on every pixel. The LORES framebuffer uses only a quarter of its HIRES-sized SRAM, so the rest became the arena for code, parameters and both back buffers.
+2. **CPU-fed FIFO.** Polling the PIO FIFO for 153,600 single bytes was CPU bound, and the clock made no difference. The DMA version still measured the same 18 ms, which pointed elsewhere.
+3. **`import`.** A do-nothing ping job took 17 ms round trip, yet core 1 woke within 25 µs. Timestamps on the shared timer found 8.7 ms spent before the dispatch even started. Badgeware's import hook runs on every `import` statement, even for a loaded module, and the dispatch and wait helpers each had one. Moved to module level, the handshake dropped to 250 µs and the stream to 68 fps.
+
+A last surprise: Badgeware's `badge` lives in MicroPython's builtins override dict. A bare name finds it, but `hasattr(builtins, "badge")` does not.
+
 ## Next steps
 
 The reusable artifact is the pipe, not the arcade. Once the device is a draw-only terminal rendering rectangles from a server, the device stops mattering and the server can drive anything.
