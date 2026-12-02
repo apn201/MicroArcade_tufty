@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Cyberpunk 2077",
+    "source": "screen1",
+    "match": "Cyberpunk 2077",
+    "mode": "fit",
+    "keys": {"A": "a", "B": "space", "C": "d", "UP": "w", "DOWN": "s"},
+    "focus_only": false,
+    "fps": 60,
+    "grab_width": 320,
+    "backend": "auto",
+    "window": 1
+  },
+  {
+    "name": "Default",
+    "source": "screen1",
+    "match": "",
+    "mode": "fit",
+    "keys": {"A": "left", "B": "space", "C": "right", "UP": "up", "DOWN": "down"},
+    "focus_only": true,
+    "fps": 60,
+    "grab_width": 320,
+    "backend": "auto",
+    "window": 2
+  }
+]

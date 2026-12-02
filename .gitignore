@@ -55,3 +55,6 @@ kiosk/media/
 *.mkv
 *.webm
 *.avi
+
+# Tufty Cast personal game profiles
+tufty_native/capture/profiles.json

@@ -20,6 +20,19 @@ python .\tufty_native\capture\app.py
 The badge app is the arcade app v2 (`tufty_native/apps/tufty_arcade`). It
 connects to TCP 20002, so stop `tufty_native/service/run.py` while casting.
 
+## Game profiles
+
+A profile saves everything for one game: what to capture, Fit or Fill, the
+key mapping, the focus option and the tuning (FPS cap, capture width,
+capture backend, frames in flight). Use **Save as...** to save the current
+settings. Picking a window whose title matches a profile selects that
+profile. Profiles are stored in `profiles.json`, which is not committed;
+`profiles.example.json` has a Cyberpunk 2077 starter.
+
+When the stream lags, set **Frames in flight** to 1. With 2, a frame can
+wait behind the previous one whenever the badge falls behind. The status
+line shows the measured delay from send to shown.
+
 There is also a headless mode with no window:
 
 ```powershell

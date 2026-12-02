@@ -175,6 +175,7 @@ class NativeArcadeServer:
         self.src_frames = 0
         # running totals for front ends (report() resets the per-period ones)
         self.total_sent = self.total_acked = self.total_bytes = 0
+        self.last_delay_ms = 0.0          # send to badge-shown, smoothed
         self.running = True
 
     def active_profile(self):
@@ -323,9 +324,12 @@ class NativeArcadeServer:
             if kind == ACK:
                 frame_id, _decode_us, _blit_us, _present_us = struct.unpack_from("<HIII", record, 1)
                 if frame_id in self.pending:
-                    del self.pending[frame_id]
+                    sent_at = self.pending.pop(frame_id)
                     self.acked += 1
                     self.total_acked += 1
+                    if isinstance(sent_at, float):
+                        delay = (time.monotonic() - sent_at) * 1000
+                        self.last_delay_ms += (delay - self.last_delay_ms) * 0.2
             elif kind == INPUT:
                 _input_id, buttons = struct.unpack_from("<IH", record, 1)
                 self.inputs += 1
@@ -405,7 +409,7 @@ class NativeArcadeServer:
         self.sequence = (self.sequence + 1) & 0xFFFF
         self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_PNG, self.sequence,
                                               rgb.shape[1], rgb.shape[0], len(payload)) + payload)
-        self.pending[self.sequence] = None
+        self.pending[self.sequence] = time.monotonic()
         self.last_png_key = key
         self.sent += 1
         self.total_sent += 1
