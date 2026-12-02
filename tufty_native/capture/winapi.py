@@ -109,6 +109,23 @@ def list_windows(min_size=160):
     return found
 
 
+MonitorEnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                                     ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+
+def list_monitors():
+    """[(index, (left, top, width, height))] of every monitor."""
+    found = []
+
+    def cb(_hmon, _hdc, rect, _lparam):
+        r = rect.contents
+        found.append((len(found) + 1, (r.left, r.top, r.right - r.left, r.bottom - r.top)))
+        return True
+
+    user32.EnumDisplayMonitors(None, None, MonitorEnumProc(cb), 0)
+    return found
+
+
 def find_window(substring):
     sub = substring.lower()
     for hwnd, title, rect in list_windows():
@@ -118,10 +135,12 @@ def find_window(substring):
 
 
 class Grabber:
-    """Copies a window's client area, downscaled by GDI, into numpy RGB."""
+    """Copies a window's client area (hwnd) or a fixed screen rectangle
+    (hwnd None, rect given), downscaled by GDI, into numpy RGB."""
 
-    def __init__(self, hwnd, out_w, out_h):
+    def __init__(self, hwnd, out_w, out_h, rect=None):
         self.hwnd = hwnd
+        self.rect = rect
         self.out_w, self.out_h = out_w, out_h
         self.screen_dc = user32.GetDC(None)
         self.mem_dc = gdi32.CreateCompatibleDC(self.screen_dc)
@@ -145,10 +164,12 @@ class Grabber:
             ctypes.cast(self.bits, ctypes.POINTER(ctypes.c_uint8)), shape=(size,))
 
     def alive(self):
+        if self.hwnd is None:
+            return True
         return bool(user32.IsWindow(self.hwnd)) and not user32.IsIconic(self.hwnd)
 
     def grab(self):
-        rect = client_rect(self.hwnd)
+        rect = self.rect if self.hwnd is None else client_rect(self.hwnd)
         if rect is None or rect[2] < 2 or rect[3] < 2:
             return None
         x, y, w, h = rect

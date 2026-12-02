@@ -11,6 +11,7 @@ game window.
 
 import os
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,8 +49,13 @@ class WindowSource:
     pixel_aspect = 1.0
     key_width = 2
 
-    def __init__(self, hwnd, mode="fit", fps=60, grab_width=320, only_when_focused=True):
-        self.hwnd = hwnd
+    def __init__(self, target, mode="fit", fps=60, grab_width=320, only_when_focused=True):
+        # target: a window handle, or ("monitor", (left, top, width, height))
+        if isinstance(target, tuple):
+            self.hwnd, self.screen_rect = None, target[1]
+            only_when_focused = False     # keys go to whatever is in front
+        else:
+            self.hwnd, self.screen_rect = target, None
         self.mode = mode                  # "fit" letterboxes, "fill" crops to 4:3
         self.period = 1.0 / fps
         self.grab_width = grab_width      # GDI downscales to this, the server to 160
@@ -61,11 +67,16 @@ class WindowSource:
         self.frames = 0
         self.keys_sent = 0
         self.held = set()
+        self.capture_ms = 0.0
+        self._latest = None
+        self._lock = threading.Lock()
+        self._running = False
+        self._thread = None
 
     # geometry ------------------------------------------------------
 
     def _rebuild(self):
-        rect = winapi.client_rect(self.hwnd)
+        rect = self.screen_rect or winapi.client_rect(self.hwnd)
         if rect is None or rect[2] < 16 or rect[3] < 16:
             return False
         w = self.grab_width
@@ -74,7 +85,7 @@ class WindowSource:
             return True
         if self.grabber:
             self.grabber.close()
-        self.grabber = winapi.Grabber(self.hwnd, w, h)
+        self.grabber = winapi.Grabber(self.hwnd, w, h, rect=self.screen_rect)
         self.width, self.height = w, h
         if self.mode == "fill" and w * 3 > h * 4:            # wider than 4:3: crop sides
             cw = round(h * 4 / 3)
@@ -89,16 +100,42 @@ class WindowSource:
     # source contract ------------------------------------------------
 
     def start(self):
-        self._rebuild()
+        # Capture on its own thread: a GDI screen read takes 40-50 ms at
+        # 1080p, which would otherwise stall sending and button handling.
+        # The grabber's GDI objects are created and used on that thread only.
+        rect = self.screen_rect or winapi.client_rect(self.hwnd)
+        if rect:
+            self.width = self.grab_width
+            self.height = max(2, round(self.grab_width * rect[3] / rect[2]))
+        self._running = True
+        self._thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self._thread.start()
+
+    def _capture_loop(self):
+        try:
+            while self._running:
+                now = time.perf_counter()
+                if now < self.next_at:
+                    time.sleep(min(0.002, self.next_at - now))
+                    continue
+                self.next_at = now + self.period
+                if not self._rebuild():
+                    time.sleep(0.05)
+                    continue
+                t0 = time.perf_counter()
+                rgb = self.grabber.grab()
+                self.capture_ms = (time.perf_counter() - t0) * 1000
+                if rgb is not None:
+                    with self._lock:
+                        self._latest = rgb
+        finally:
+            if self.grabber:
+                self.grabber.close()
+                self.grabber = None
 
     def poll(self):
-        now = time.perf_counter()
-        if now < self.next_at:
-            return None
-        self.next_at = now + self.period
-        if not self._rebuild():
-            return None
-        rgb = self.grabber.grab()
+        with self._lock:
+            rgb, self._latest = self._latest, None
         if rgb is None:
             return None
         self.frames += 1
@@ -123,12 +160,13 @@ class WindowSource:
         return None
 
     def alive(self):
-        return self.grabber is None or self.grabber.alive()
+        g = self.grabber
+        return g is None or g.alive()
 
     def stop(self):
         for key in list(self.held):
             winapi.send_key(key, False)
         self.held.clear()
-        if self.grabber:
-            self.grabber.close()
-            self.grabber = None
+        self._running = False
+        if self._thread:
+            self._thread.join(timeout=1)

@@ -73,7 +73,14 @@ class Session:
 
 
 def run_headless(args):
-    hwnd, title = winapi.find_window(args.window)
+    if args.window.lower().startswith("screen"):
+        index = int(args.window[6:] or 1)
+        monitors = dict(winapi.list_monitors())
+        if index not in monitors:
+            sys.exit("no monitor %d" % index)
+        hwnd, title = ("monitor", monitors[index]), "entire screen %d" % index
+    else:
+        hwnd, title = winapi.find_window(args.window)
     if not hwnd:
         sys.exit("no visible window title contains %r" % args.window)
     print("capturing: %s" % title)
@@ -107,7 +114,9 @@ def run_gui(args):
     listbox.grid(row=1, column=0, columnspan=2, sticky="we")
 
     def refresh():
-        state["windows"] = [w for w in winapi.list_windows() if w[1] != "Tufty Cast"]
+        monitors = [(("monitor", rect), "Entire screen %d" % i, rect)
+                    for i, rect in winapi.list_monitors()]
+        state["windows"] = monitors + [w for w in winapi.list_windows() if w[1] != "Tufty Cast"]
         listbox.delete(0, tk.END)
         for _hwnd, title, (_x, _y, w, h) in state["windows"]:
             listbox.insert(tk.END, "%s   (%dx%d)" % (title[:60], w, h))
@@ -170,7 +179,8 @@ def run_gui(args):
         state["session"] = session
         state["last"] = (0, 0, 0, time.time())
         start_btn.config(text="Stop")
-        winapi.focus(hwnd)
+        if not isinstance(hwnd, tuple):
+            winapi.focus(hwnd)
 
     start_btn.config(command=start_stop)
 
@@ -191,8 +201,8 @@ def run_gui(args):
                 state["last"] = (srv.total_sent, srv.total_acked, srv.total_bytes, now)
                 badge = "badge connected" if srv.client is not None and srv.handshaken else \
                     "waiting for badge on port %d" % args.port
-                status.config(text="%s | %.0f fps on badge | %.1f kB/frame | keys %d" % (
-                    badge, fps, kb, s.source.keys_sent))
+                status.config(text="%s | %.0f fps on badge | %.1f kB/frame | grab %.0f ms | keys %d" % (
+                    badge, fps, kb, s.source.capture_ms, s.source.keys_sent))
             frame = s.latest()
             if frame is not None:
                 img = Image.fromarray(frame)
@@ -216,7 +226,7 @@ def run_gui(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--window", help="part of the window title (headless)")
+    ap.add_argument("--window", help="part of the window title, or screen1/screen2 (headless)")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--mode", choices=("fit", "fill"), default="fit")
     ap.add_argument("--keys", default="", help="e.g. A=a,C=d,UP=w,DOWN=s,B=space")
