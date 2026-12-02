@@ -201,8 +201,8 @@ def run_gui(args):
                 state["last"] = (srv.total_sent, srv.total_acked, srv.total_bytes, now)
                 badge = "badge connected" if srv.client is not None and srv.handshaken else \
                     "waiting for badge on port %d" % args.port
-                status.config(text="%s | %.0f fps on badge | %.1f kB/frame | grab %.0f ms | keys %d" % (
-                    badge, fps, kb, s.source.capture_ms, s.source.keys_sent))
+                status.config(text="%s | %.0f fps on badge | %.1f kB/frame | %s grab %.0f ms | keys %d" % (
+                    badge, fps, kb, s.source.backend, s.source.capture_ms, s.source.keys_sent))
             frame = s.latest()
             if frame is not None:
                 img = Image.fromarray(frame)

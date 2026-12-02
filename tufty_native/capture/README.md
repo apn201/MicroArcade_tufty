@@ -7,7 +7,10 @@ badge's buttons.
 python .\tufty_native\capture\app.py
 ```
 
-1. Pick the game window and choose **Fit** or **Fill**:
+1. Pick the game window, or **Entire screen** for a fullscreen game, and
+   choose **Fit** or **Fill**. With Entire screen, keys go to whatever window
+   is in front.
+   The two picture modes:
    - **Fit** keeps the whole picture, so a 16:9 game shows as 160×90 with
      black bars.
    - **Fill** crops the picture to 4:3, so it fills 160×120.
@@ -25,9 +28,12 @@ python .\tufty_native\capture\app.py --window "Cyberpunk" --headless --keys "A=a
 
 ## How it works
 
-- `winapi.py` copies the window's client area from the screen with GDI
-  `StretchBlt` (HALFTONE), so Windows does the downscaling. It also sends
-  keys with `SendInput` using hardware scan codes, which games read.
+- `dxgrab.py` captures the screen through DXGI Desktop Duplication (the
+  `dxcam` package): the composed desktop at the display's refresh rate, and
+  only when something changed. Without `dxcam`, or if duplication is lost,
+  `winapi.py` falls back to GDI `StretchBlt`.
+- `winapi.py` lists windows and monitors and sends keys with `SendInput`
+  using hardware scan codes, which games read.
 - `source.py` wraps the window as a Micro Arcade frame source (the same
   contract DOOM and DOSBox use). It also maps the badge buttons to keys.
 - The unchanged arcade server (`tufty_native/service/native_arcade.py`) scales
@@ -41,9 +47,9 @@ python .\tufty_native\capture\app.py --window "Cyberpunk" --headless --keys "A=a
 
 - Capture reads what is on screen, so the window must be visible: not covered
   and not minimised. Run fullscreen games in **borderless** mode.
-- One grab takes about 13 ms at 640×360 and more on bigger windows. Windows
-  Graphics Capture would be faster and would work with covered windows, but
-  it needs the `windows-capture` package, which is not installed yet.
+- GDI needs 40–50 ms to read a 1080p screen, about 21 fps. Install `dxcam`
+  (`pip install dxcam`) for GPU capture at 60 fps. The status line shows
+  which backend is in use (`dxgi` or `gdi`).
 - Keys go to the foreground window only. They are not sent while the game is
   unfocused, unless you untick the focus option or pass `--keys-always`.
 - Games built for a gamepad would do better with a virtual Xbox controller

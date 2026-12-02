@@ -21,6 +21,11 @@ from microstream import protocol as P  # noqa: E402
 
 import winapi  # noqa: E402
 
+try:  # GPU capture (DXGI Desktop Duplication): ~60 fps instead of GDI's ~21
+    from dxgrab import DxGrabber  # noqa: E402
+except ImportError:
+    DxGrabber = None
+
 # badge button (as the arcade server maps it) -> default key
 DEFAULT_KEYS = {
     "A": "left",      # P.BTN_LEFT
@@ -49,7 +54,8 @@ class WindowSource:
     pixel_aspect = 1.0
     key_width = 2
 
-    def __init__(self, target, mode="fit", fps=60, grab_width=320, only_when_focused=True):
+    def __init__(self, target, mode="fit", fps=60, grab_width=320, only_when_focused=True,
+                 backend="auto"):
         # target: a window handle, or ("monitor", (left, top, width, height))
         if isinstance(target, tuple):
             self.hwnd, self.screen_rect = None, target[1]
@@ -60,6 +66,7 @@ class WindowSource:
         self.period = 1.0 / fps
         self.grab_width = grab_width      # GDI downscales to this, the server to 160
         self.only_when_focused = only_when_focused
+        self.backend = "dxgi" if backend in ("auto", "dxgi") and DxGrabber else "gdi"
         self.grabber = None
         self.width = self.height = 0
         self.default_crop = None
@@ -85,7 +92,8 @@ class WindowSource:
             return True
         if self.grabber:
             self.grabber.close()
-        self.grabber = winapi.Grabber(self.hwnd, w, h, rect=self.screen_rect)
+        grabber_class = DxGrabber if self.backend == "dxgi" else winapi.Grabber
+        self.grabber = grabber_class(self.hwnd, w, h, rect=self.screen_rect)
         self.width, self.height = w, h
         if self.mode == "fill" and w * 3 > h * 4:            # wider than 4:3: crop sides
             cw = round(h * 4 / 3)
@@ -123,7 +131,17 @@ class WindowSource:
                     time.sleep(0.05)
                     continue
                 t0 = time.perf_counter()
-                rgb = self.grabber.grab()
+                try:
+                    rgb = self.grabber.grab()
+                except Exception:
+                    if self.backend != "dxgi":
+                        raise
+                    # Desktop Duplication can be lost (mode change, secure
+                    # desktop, exclusive fullscreen): fall back to GDI
+                    self.grabber.close()
+                    self.grabber = None
+                    self.backend = "gdi"
+                    continue
                 self.capture_ms = (time.perf_counter() - t0) * 1000
                 if rgb is not None:
                     with self._lock:
