@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 7
+CODEC_VERSION = 8
 
 import time
 try:
@@ -458,15 +458,23 @@ _SETUP = {
 # ------------------------------------------------- hardware probing (p005)
 
 def _badge_api():
-    # badge/BUTTON_* live in the launcher's globals, not in exec'd code.
+    # badge lives in the launcher's globals, not in exec'd code: look for it
+    # in builtins, the badgeware package and every loaded module.
     import sys
     import builtins
     if hasattr(builtins, "badge"):
-        return builtins
+        return builtins.badge
+    try:
+        import badgeware
+        if hasattr(badgeware, "badge"):
+            return badgeware.badge
+    except Exception:
+        pass
     for mod in list(sys.modules.values()):
         try:
-            if hasattr(mod, "badge") and hasattr(mod, "BUTTON_A"):
-                return mod
+            b = getattr(mod, "badge", None)
+            if b is not None and hasattr(b, "poll"):
+                return b
         except Exception:
             pass
     return None
@@ -527,7 +535,7 @@ def c_probe2(src, n, dst, ctx):
     out["raw_addr"] = hex(_addr(ctx.raw))
     out["staging_like"] = hex(_addr(bytearray(16)))
     api = _badge_api()
-    out["badge_api"] = getattr(api, "__name__", None) if api else None
+    out["badge_api"] = api is not None
     raise RuntimeError("PROBE2 " + json.dumps(out))
 
 
@@ -540,12 +548,9 @@ def c_pio_check(src, n, dst, ctx):
     # Interactive: the person watching presses A if the pattern is clean,
     # C if it shows junk.  25 s per clock, then "none".
     import json
-    api = _badge_api()
-    if api is None:
+    b = _badge_api()
+    if b is None:
         raise RuntimeError("PIOCHECK no badge api")
-    b = api.badge
-    BA = getattr(api, "BUTTON_A")
-    BC = getattr(api, "BUTTON_C")
     scr = ctx.screen
     res = {}
     for hz in ctx.cfg.get("clocks", [44_000_000]):
@@ -553,7 +558,7 @@ def c_pio_check(src, n, dst, ctx):
         answer = None
         t0 = time.ticks_ms()
         k = 0
-        while time.ticks_diff(time.ticks_ms(), t0) < 25000:
+        while time.ticks_diff(time.ticks_ms(), t0) < 12000:
             scr.pen = color.rgb(0, 0, 0)
             scr.clear()
             for i in range(8):
@@ -566,17 +571,14 @@ def c_pio_check(src, n, dst, ctx):
             scr.rectangle((k * 3) % 160, 80, 8, 40)
             scr.pen = color.rgb(255, 255, 255)
             scr.text("%.1f MHz" % (hz / 1e6), 40, 84)
-            scr.text("A = clean   C = junk", 20, 100)
+            scr.text("any button = CLEAN", 18, 100)
             display.update()
             b.poll()
-            if b.pressed(BA):
+            if b.pressed():
                 answer = "clean"
                 break
-            if b.pressed(BC):
-                answer = "junk"
-                break
             k += 1
-        res["%.1f" % (hz / 1e6)] = answer
+        res["%.1f" % (hz / 1e6)] = answer or "no press (junk or away)"
         t1 = time.ticks_ms()
         while time.ticks_diff(time.ticks_ms(), t1) < 400:
             b.poll()
@@ -689,25 +691,35 @@ def _c1_find(ctx):
         ctx.screen.blit(img, 0, 0)
     good = [addr for addr, per, v in before if ((m[addr] & 0xFFFFFFFF) - v) == 3 * per]
     info = {"cands": len(cands), "confirmed": [hex(a) for a in good[:12]]}
+    # pv_go and pv_done need not be adjacent: in this firmware they sit either
+    # side of the 24-byte pv_job.  Take two confirmed counters with equal
+    # values close together, and the job struct near them.
+    vals = {a: m[a] & 0xFFFFFFFF for a in good}
     pair = None
-    for addr in good:
-        if addr + 4 in good and (m[addr] & 0xFFFFFFFF) == (m[addr + 4] & 0xFFFFFFFF):
-            pair = addr
+    for a1 in good:
+        for a2 in good:
+            if a1 < a2 <= a1 + 64 and vals[a1] == vals[a2]:
+                pair = (a1, a2)
+                break
+        if pair:
             break
     if pair is None:
         info["error"] = "no go/done pair"
         return info
     job = None
-    for back in range(4, 260, 4):
-        j = pair - back
+    for j in range(pair[0] - 64, pair[1] + 64, 4):
+        if j in pair:
+            continue
         kind = m[j] & 0xFFFFFFFF
         fn = m[j + 4] & 0xFFFFFFFF
         if kind == 2 and (fn & 1) and 0x10000000 <= fn < 0x11000000:
             job = j
             break
-    info.update({"go": pair, "done": pair + 4, "job": job})
+    # which of the two is pv_go is settled by the first dispatch
+    info.update({"pair": list(pair), "go": pair[0], "done": pair[1], "job": job,
+                 "go_known": False})
     if job is None:
-        info["error"] = "no pv_job near go"
+        info["error"] = "no pv_job near the counters"
         return info
     builtins._tufty_c1 = info
     return info
@@ -759,12 +771,23 @@ def _c1_go(ctx, job, buf_addr=0, pitch=0):
     m[c1["job"] + 20] = ctx.c1_entry | 1    # gen_fn
     m[c1["job"]] = 3                         # KIND_GENERIC_FN
     asm["dmb"]()
-    m[c1["go"]] = ((m[c1["go"]] & 0xFFFFFFFF) + 1) & 0xFFFFFFFF
-    asm["dmb_sev"]()
-    t0 = time.ticks_us()
-    while (m[pa + 8] & 0xFFFFFFFF) == started:
-        if time.ticks_diff(time.ticks_us(), t0) > 50000:
-            raise RuntimeError("core1 job did not start")
+    order = [c1["go"]] if c1.get("go_known") else list(c1["pair"])
+    for go in order:
+        old = m[go] & 0xFFFFFFFF
+        m[go] = (old + 1) & 0xFFFFFFFF
+        asm["dmb_sev"]()
+        t0 = time.ticks_us()
+        while (m[pa + 8] & 0xFFFFFFFF) == started:
+            if time.ticks_diff(time.ticks_us(), t0) > 50000:
+                break
+        if (m[pa + 8] & 0xFFFFFFFF) != started:
+            if not c1.get("go_known"):
+                c1["go"] = go
+                c1["done"] = [a for a in c1["pair"] if a != go][0]
+                c1["go_known"] = True
+            return
+        m[go] = old                       # wrong guess: undo and try the other
+    raise RuntimeError("core1 job did not start")
 
 
 def _c1_wait(ctx, timeout_us=200000):
