@@ -1,0 +1,134 @@
+"""A window on this PC as a Micro Arcade frame source.
+
+WindowSource implements the same contract as the DOOM and DOSBox sources
+(service/microstream/sources/base.py), so the unchanged arcade server and
+badge app stream it: the server scales each capture to fit the Tufty's
+160x120 screen (a 16:9 game becomes 160x90) and sends it as a 256-colour PNG.
+
+ButtonKeyProfile turns the badge's five buttons into keyboard keys for the
+game window.
+"""
+
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "service"))
+
+from microstream import protocol as P  # noqa: E402
+
+import winapi  # noqa: E402
+
+# badge button (as the arcade server maps it) -> default key
+DEFAULT_KEYS = {
+    "A": "left",      # P.BTN_LEFT
+    "C": "right",     # P.BTN_RIGHT
+    "UP": "up",       # P.BTN_UP
+    "DOWN": "down",   # P.BTN_DOWN
+    "B": "space",     # P.BTN_FIRE
+}
+BUTTON_BITS = {"A": P.BTN_LEFT, "C": P.BTN_RIGHT, "UP": P.BTN_UP,
+               "DOWN": P.BTN_DOWN, "B": P.BTN_FIRE}
+
+
+class ButtonKeyProfile:
+    def __init__(self, keys=None):
+        self.set_keys(keys or DEFAULT_KEYS)
+
+    def set_keys(self, keys):
+        self.map = {BUTTON_BITS[b]: winapi.vk_code(k) for b, k in keys.items() if k}
+
+    def held_keys(self, buttons, accel, state, now_ms):
+        return {vk for bit, vk in self.map.items() if buttons & bit}
+
+
+class WindowSource:
+    name = "window"
+    pixel_aspect = 1.0
+    key_width = 2
+
+    def __init__(self, hwnd, mode="fit", fps=60, grab_width=320, only_when_focused=True):
+        self.hwnd = hwnd
+        self.mode = mode                  # "fit" letterboxes, "fill" crops to 4:3
+        self.period = 1.0 / fps
+        self.grab_width = grab_width      # GDI downscales to this, the server to 160
+        self.only_when_focused = only_when_focused
+        self.grabber = None
+        self.width = self.height = 0
+        self.default_crop = None
+        self.next_at = 0.0
+        self.frames = 0
+        self.keys_sent = 0
+        self.held = set()
+
+    # geometry ------------------------------------------------------
+
+    def _rebuild(self):
+        rect = winapi.client_rect(self.hwnd)
+        if rect is None or rect[2] < 16 or rect[3] < 16:
+            return False
+        w = self.grab_width
+        h = max(2, round(w * rect[3] / rect[2]))
+        if self.grabber and (self.grabber.out_w, self.grabber.out_h) == (w, h):
+            return True
+        if self.grabber:
+            self.grabber.close()
+        self.grabber = winapi.Grabber(self.hwnd, w, h)
+        self.width, self.height = w, h
+        if self.mode == "fill" and w * 3 > h * 4:            # wider than 4:3: crop sides
+            cw = round(h * 4 / 3)
+            self.default_crop = ((w - cw) // 2, 0, cw, h)
+        else:
+            self.default_crop = None
+        return True
+
+    def geometry(self):
+        return self.width, self.height, self.default_crop, 1.0
+
+    # source contract ------------------------------------------------
+
+    def start(self):
+        self._rebuild()
+
+    def poll(self):
+        now = time.perf_counter()
+        if now < self.next_at:
+            return None
+        self.next_at = now + self.period
+        if not self._rebuild():
+            return None
+        rgb = self.grabber.grab()
+        if rgb is None:
+            return None
+        self.frames += 1
+        return rgb, P.STATE_LEVEL
+
+    def send_key(self, pressed, key):
+        if pressed:
+            if self.only_when_focused and not winapi.is_foreground(self.hwnd):
+                return
+            self.held.add(key)
+        else:
+            if key not in self.held:
+                return
+            self.held.discard(key)
+        winapi.send_key(key, bool(pressed))
+        self.keys_sent += 1
+
+    def set_raw_input(self, buttons, accel):
+        pass
+
+    def fileno(self):
+        return None
+
+    def alive(self):
+        return self.grabber is None or self.grabber.alive()
+
+    def stop(self):
+        for key in list(self.held):
+            winapi.send_key(key, False)
+        self.held.clear()
+        if self.grabber:
+            self.grabber.close()
+            self.grabber = None

@@ -173,6 +173,9 @@ class NativeArcadeServer:
         self.last_stats = time.monotonic()
         self.sent = self.acked = self.bytes_sent = self.inputs = 0
         self.src_frames = 0
+        # running totals for front ends (report() resets the per-period ones)
+        self.total_sent = self.total_acked = self.total_bytes = 0
+        self.running = True
 
     def active_profile(self):
         return getattr(self.source, "profile", None) or self.profile
@@ -322,6 +325,7 @@ class NativeArcadeServer:
                 if frame_id in self.pending:
                     del self.pending[frame_id]
                     self.acked += 1
+                    self.total_acked += 1
             elif kind == INPUT:
                 _input_id, buttons = struct.unpack_from("<IH", record, 1)
                 self.inputs += 1
@@ -404,7 +408,9 @@ class NativeArcadeServer:
         self.pending[self.sequence] = None
         self.last_png_key = key
         self.sent += 1
+        self.total_sent += 1
         self.bytes_sent += len(payload)
+        self.total_bytes += len(payload)
         self.last_wire_ms = now
 
     def send_heartbeat(self, now):
@@ -439,7 +445,7 @@ class NativeArcadeServer:
     def run(self):
         print("Tufty native arcade TCP listening on %s:%d 160x120 max %dfps tile=%d window=%d" % (
             self.host, self.port, round(1.0 / self.period), self.tile, self.window))
-        while True:
+        while self.running:
             self.accept_client()
             self.pump_tx()
             self.pump_client()
@@ -450,6 +456,9 @@ class NativeArcadeServer:
                 self.next_frame = now + self.period
             self.report(now_ms())
             time.sleep(0.001)
+
+    def stop(self):
+        self.running = False
 
     def close(self):
         self.close_client("server stopping")

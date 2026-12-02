@@ -1,0 +1,50 @@
+# Tufty Cast
+
+Stream any game window on this PC to the Tufty 2350, and play it with the
+badge's buttons.
+
+```powershell
+python .\tufty_native\capture\app.py
+```
+
+1. Pick the game window and choose **Fit** or **Fill**:
+   - **Fit** keeps the whole picture, so a 16:9 game shows as 160×90 with
+     black bars.
+   - **Fill** crops the picture to 4:3, so it fills 160×120.
+2. Set which keyboard key each badge button presses.
+3. Press **Start**, then launch **Micro Arcade** on the badge.
+
+The badge app is the arcade app v2 (`tufty_native/apps/tufty_arcade`). It
+connects to TCP 20002, so stop `tufty_native/service/run.py` while casting.
+
+There is also a headless mode with no window:
+
+```powershell
+python .\tufty_native\capture\app.py --window "Cyberpunk" --headless --keys "A=a,C=d,UP=w,DOWN=s,B=space"
+```
+
+## How it works
+
+- `winapi.py` copies the window's client area from the screen with GDI
+  `StretchBlt` (HALFTONE), so Windows does the downscaling. It also sends
+  keys with `SendInput` using hardware scan codes, which games read.
+- `source.py` wraps the window as a Micro Arcade frame source (the same
+  contract DOOM and DOSBox use). It also maps the badge buttons to keys.
+- The unchanged arcade server (`tufty_native/service/native_arcade.py`) scales
+  each frame to fit 160×120 and sends it to the badge as a 256-colour PNG.
+  It sends only frames that changed.
+- On the badge, core 0 decodes while core 1 presents the previous frame. The
+  bench (`tufty_native/bench`) measured 68 fps for 160×90 and 53 fps for
+  160×120.
+
+## Limits of this first version
+
+- Capture reads what is on screen, so the window must be visible: not covered
+  and not minimised. Run fullscreen games in **borderless** mode.
+- One grab takes about 13 ms at 640×360 and more on bigger windows. Windows
+  Graphics Capture would be faster and would work with covered windows, but
+  it needs the `windows-capture` package, which is not installed yet.
+- Keys go to the foreground window only. They are not sent while the game is
+  unfocused, unless you untick the focus option or pass `--keys-always`.
+- Games built for a gamepad would do better with a virtual Xbox controller
+  (ViGEmBus + `vgamepad`), which is not installed yet.
