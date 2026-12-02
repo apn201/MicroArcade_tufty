@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 6
+CODEC_VERSION = 7
 
 import time
 try:
@@ -460,13 +460,15 @@ _SETUP = {
 def _badge_api():
     # badge/BUTTON_* live in the launcher's globals, not in exec'd code.
     import sys
-    for name in ("badgeware", "__main__"):
-        mod = sys.modules.get(name)
-        if mod is not None and hasattr(mod, "badge"):
-            return mod
     import builtins
     if hasattr(builtins, "badge"):
         return builtins
+    for mod in list(sys.modules.values()):
+        try:
+            if hasattr(mod, "badge") and hasattr(mod, "BUTTON_A"):
+                return mod
+        except Exception:
+            pass
     return None
 
 
@@ -583,6 +585,284 @@ def c_pio_check(src, n, dst, ctx):
 
 CODECS["probe2"] = c_probe2
 CODECS["pio_check"] = c_pio_check
+
+
+# ------------------------------------------------- core 1 via PicoVector (p006)
+#
+# Badgeware builds PicoVector with PV_DUAL_CORE: core 1 runs a worker that
+# sleeps on WFE until the static counter pv_go changes, then calls
+# pv_job.gen_fn() when pv_job.kind == 3 and sets pv_done.  We find those
+# statics by diffing SRAM around blits (each large blit is one dispatch),
+# then plant our own machine code (core1/core1.c, built with zig) as gen_fn.
+
+SRAM0 = 0x20000000
+SRAM1 = 0x20082000
+FB_BYTES = 320 * 240 * 4
+
+
+@micropython.viper
+def _v_copy32(dst: ptr32, src_addr: int, words: int):
+    s = ptr32(src_addr)
+    i = 0
+    while i < words:
+        dst[i] = s[i]
+        i += 1
+
+
+@micropython.viper
+def _v_diff(a: ptr32, b: ptr32, words: int, out: ptr32, maxout: int) -> int:
+    n = 0
+    i = 0
+    while i < words:
+        d = b[i] - a[i]
+        if d > 0 and d < 100000:
+            if n < maxout:
+                out[2 * n] = i
+                out[2 * n + 1] = d
+            n += 1
+        i += 1
+    return n
+
+
+_ASM = {}
+
+
+def _asm():
+    if not _ASM:
+        ns = {"micropython": micropython}
+        exec("@micropython.asm_thumb\n"
+             "def dmb_sev():\n"
+             "    data(2, 0xf3bf)\n"
+             "    data(2, 0x8f5f)\n"
+             "    data(2, 0xbf40)\n", ns)
+        exec("@micropython.asm_thumb\n"
+             "def dmb():\n"
+             "    data(2, 0xf3bf)\n"
+             "    data(2, 0x8f5f)\n", ns)
+        _ASM.update(ns)
+    return _ASM
+
+
+def _ranges(fb):
+    return [(SRAM0, (fb - SRAM0) // 4), (fb + FB_BYTES, (SRAM1 - fb - FB_BYTES) // 4)]
+
+
+def _snapshot(ranges):
+    snaps = []
+    for start, words in ranges:
+        buf = bytearray(words * 4)
+        _v_copy32(buf, start, words)
+        snaps.append(buf)
+    return snaps
+
+
+def _c1_find(ctx):
+    import builtins
+    import machine
+    import uctypes
+    found = getattr(builtins, "_tufty_c1", None)
+    if found:
+        return found
+    m = machine.mem32
+    fb = uctypes.addressof(ctx.screen.raw)
+    ranges = _ranges(fb)
+    img = image(ctx.width, ctx.height)
+    for _ in range(3):
+        ctx.screen.blit(img, 0, 0)          # make sure the worker is launched
+    a = _snapshot(ranges)
+    for _ in range(5):
+        ctx.screen.blit(img, 0, 0)
+    b = _snapshot(ranges)
+    cands = []
+    out = bytearray(8 * 512)
+    for (start, words), sa, sb in zip(ranges, a, b):
+        n = _v_diff(sa, sb, words, out, 512)
+        mv = memoryview(out)
+        for k in range(min(n, 512)):
+            idx = int.from_bytes(mv[8 * k:8 * k + 4], "little")
+            d = int.from_bytes(mv[8 * k + 4:8 * k + 8], "little")
+            if d % 5 == 0:
+                cands.append((start + 4 * idx, d // 5))
+    del a, b
+    before = [(addr, per, m[addr] & 0xFFFFFFFF) for addr, per in cands]
+    for _ in range(3):
+        ctx.screen.blit(img, 0, 0)
+    good = [addr for addr, per, v in before if ((m[addr] & 0xFFFFFFFF) - v) == 3 * per]
+    info = {"cands": len(cands), "confirmed": [hex(a) for a in good[:12]]}
+    pair = None
+    for addr in good:
+        if addr + 4 in good and (m[addr] & 0xFFFFFFFF) == (m[addr + 4] & 0xFFFFFFFF):
+            pair = addr
+            break
+    if pair is None:
+        info["error"] = "no go/done pair"
+        return info
+    job = None
+    for back in range(4, 260, 4):
+        j = pair - back
+        kind = m[j] & 0xFFFFFFFF
+        fn = m[j + 4] & 0xFFFFFFFF
+        if kind == 2 and (fn & 1) and 0x10000000 <= fn < 0x11000000:
+            job = j
+            break
+    info.update({"go": pair, "done": pair + 4, "job": job})
+    if job is None:
+        info["error"] = "no pv_job near go"
+        return info
+    builtins._tufty_c1 = info
+    return info
+
+
+def _c1_params(ctx):
+    import uctypes
+    import machine
+    p = getattr(ctx, "c1p", None)
+    if p is None:
+        p = bytearray(64)
+        ctx.c1p = p
+    return uctypes.addressof(p)
+
+
+def _c1_load(ctx):
+    # copy the zig-built blob (sent as the test's blob) into a bytearray and
+    # patch the parameter block address into its literal slot
+    import builtins
+    import uctypes
+    blob = ctx.blob
+    if not blob:
+        raise RuntimeError("core1 blob missing")
+    code = bytearray(len(blob) + 16)
+    base = uctypes.addressof(code)
+    off = (-base) & 7
+    code[off:off + len(blob)] = blob
+    entry = base + off
+    pa = _c1_params(ctx)
+    slot = blob.find(b"\x77\x5e\xa5\xc1")
+    if slot < 0:
+        raise RuntimeError("core1 params slot missing")
+    code[off + slot:off + slot + 4] = pa.to_bytes(4, "little")
+    builtins._tufty_c1_code = code          # never collected while in use
+    ctx.c1_entry = entry
+    return entry
+
+
+def _c1_go(ctx, job, buf_addr=0, pitch=0):
+    import machine
+    m = machine.mem32
+    c1 = ctx.c1
+    pa = _c1_params(ctx)
+    asm = _asm()
+    started = m[pa + 8] & 0xFFFFFFFF
+    m[pa + 4] = buf_addr
+    m[pa + 28] = job
+    m[pa + 40] = pitch
+    m[c1["job"] + 20] = ctx.c1_entry | 1    # gen_fn
+    m[c1["job"]] = 3                         # KIND_GENERIC_FN
+    asm["dmb"]()
+    m[c1["go"]] = ((m[c1["go"]] & 0xFFFFFFFF) + 1) & 0xFFFFFFFF
+    asm["dmb_sev"]()
+    t0 = time.ticks_us()
+    while (m[pa + 8] & 0xFFFFFFFF) == started:
+        if time.ticks_diff(time.ticks_us(), t0) > 50000:
+            raise RuntimeError("core1 job did not start")
+
+
+def _c1_wait(ctx, timeout_us=200000):
+    import machine
+    m = machine.mem32
+    pa = _c1_params(ctx)
+    t0 = time.ticks_us()
+    while (m[pa + 12] & 0xFFFFFFFF) != (m[pa + 8] & 0xFFFFFFFF):
+        if time.ticks_diff(time.ticks_us(), t0) > timeout_us:
+            raise RuntimeError("core1 job did not finish")
+    m = machine.mem32
+    return m[pa + 36] & 0xFFFFFFFF
+
+
+def s_c1(ctx):
+    import machine
+    ctx.c1 = _c1_find(ctx)
+    if "error" in ctx.c1:
+        raise RuntimeError("C1FIND " + repr(ctx.c1))
+    _c1_load(ctx)
+    m = machine.mem32
+    pa = _c1_params(ctx)
+    m[pa] = 0x314A3143
+    m[pa + 16] = ctx.width
+    m[pa + 20] = ctx.height
+    m[pa + 24] = ctx.cfg.get("pio_sm", 0)
+    m[pa + 44] = ctx.cfg.get("dma_ch", 0)
+    # apply the display clock to the PIO state machine once
+    display.update()
+    _c1_go(ctx, 0)                          # ping
+    _c1_wait(ctx)
+    ctx.back = [image(ctx.width, ctx.height), image(ctx.width, ctx.height)]
+    fw = ctx.cfg.get("frame_w", ctx.width)
+    fh = ctx.cfg.get("frame_h", ctx.height)
+    x0, y0 = (ctx.width - fw) // 2, (ctx.height - fh) // 2
+    ctx.back_win = [b.window(x0, y0, fw, fh) for b in ctx.back]
+    off = (y0 * ctx.width + x0) * 4
+    ctx.back_raw = [memoryview(b.raw)[off:] for b in ctx.back]
+    import uctypes
+    ctx.back_addr = [uctypes.addressof(b.raw) for b in ctx.back]
+    ctx.back_pitch = [b.stride // 4 for b in ctx.back]
+    ctx.bi = 0
+    ctx.c1_busy = False
+
+
+def _c1_present(ctx):
+    i = ctx.bi
+    if ctx.c1_busy:
+        _c1_wait(ctx)
+    _c1_go(ctx, 1, ctx.back_addr[i], ctx.back_pitch[i])
+    ctx.c1_busy = True
+    ctx.bi = i ^ 1
+
+
+def c_c1_img(src, n, dst, ctx):
+    ctx.back_win[ctx.bi].load_into(src)
+    _c1_present(ctx)
+
+
+def c_c1_pal8w(src, n, dst, ctx):
+    _v_pal8w(src[1024:], (n - 1024) >> 2, ctx.back_raw[ctx.bi], src)
+    _c1_present(ctx)
+
+
+def c_c1_info(src, n, dst, ctx):
+    import json
+    import machine
+    m = machine.mem32
+    pa = _c1_params(ctx)
+    out = dict(ctx.c1)
+    for k in ("go", "done", "job"):
+        if isinstance(out.get(k), int):
+            out[k] = hex(out[k])
+    out["ping_counter"] = m[pa + 32]
+    out["ping_us"] = m[pa + 36]
+    out["entry"] = hex(ctx.c1_entry)
+    t0 = time.ticks_us()
+    _c1_go(ctx, 0)
+    _c1_wait(ctx)
+    out["dispatch_roundtrip_us"] = time.ticks_diff(time.ticks_us(), t0)
+    out["ping_counter2"] = m[pa + 32]
+    raise RuntimeError("C1INFO " + json.dumps(out))
+
+
+def c_c1_present_local(src, n, dst, ctx):
+    # one synchronous present of back buffer 0 per call (for timing)
+    ctx.back[0].load_into(src) if src[0:2] == b"\xff\xd8" else None
+    _c1_go(ctx, 1, ctx.back_addr[0], ctx.back_pitch[0])
+    _c1_wait(ctx)
+
+
+CODECS["c1_info"] = c_c1_info
+CODECS["c1_present_local"] = c_c1_present_local
+CODECS["c1_jpeg"] = c_c1_img
+CODECS["c1_png"] = c_c1_img
+CODECS["c1_pal8w"] = c_c1_pal8w
+for _n in ("c1_info", "c1_present_local", "c1_jpeg", "c1_png", "c1_pal8w"):
+    _SETUP[_n] = s_c1
 
 _GENERIC_ERRORS = []
 
