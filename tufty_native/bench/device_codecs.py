@@ -850,8 +850,11 @@ def c_c1_info(src, n, dst, ctx):
 
 
 def c_c1_present_local(src, n, dst, ctx):
-    # one synchronous present of back buffer 0 per call (for timing)
-    ctx.back[0].load_into(src) if src[0:2] == b"\xff\xd8" else None
+    # one synchronous present of back buffer 0 per call (for timing); a JPEG
+    # payload is decoded into it first so there is something to look at
+    if not ctx.c1_busy and bytes(src[0:2]) == b"\xff\xd8":
+        ctx.back[0].load_into(src)
+        ctx.c1_busy = True
     _c1_go(ctx, 1, ctx.back_addr[0], ctx.back_pitch[0])
     _c1_wait(ctx)
 

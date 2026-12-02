@@ -39,7 +39,7 @@ T_FRAME, T_LOCAL, T_END, T_DONE = b"F"[0], b"L"[0], b"E"[0], b"D"[0]
 T_ACK, T_RESULT, T_ERROR = b"A"[0], b"R"[0], b"X"[0]
 
 SETUP_KEYS = ("mode", "vsync", "framerate", "freq", "pm", "present", "direct",
-              "poll_sleep", "poll_every", "codec", "pio_clock", "clocks")
+              "poll_sleep", "poll_every", "codec", "pio_clock", "clocks", "pio_sm", "dma_ch")
 
 
 class Disconnected(Exception):
@@ -231,6 +231,9 @@ class Runner:
         setup.setdefault("codec", enc.codec)
         setup.setdefault("direct", enc.direct)
         blob = enc.blob()
+        if t.get("core1"):
+            with open(os.path.join(HERE, "core1", "core1.bin"), "rb") as f:
+                blob = f.read()
         if blob:
             self.link.send(T_BLOB, blob)
             self.link.expect_result()
@@ -261,7 +264,8 @@ class Runner:
             result.update(self.stream(t, payloads))
             final = shown[-1]
 
-        if enc.lossless and final is not None and setup.get("present", True) is not None:
+        if (enc.lossless and final is not None and not t.get("core1")
+                and setup.get("present", True) is not None):
             sw, sh = (320, 240) if mode == "HIRES" else (160, 120)
             if final.shape[:2] != (sh, sw):
                 # letterboxed: the rest of the screen stays opaque black
