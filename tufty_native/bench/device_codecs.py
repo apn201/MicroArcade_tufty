@@ -18,7 +18,14 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 3
+CODEC_VERSION = 4
+
+import time
+try:
+    import io
+    import deflate
+except ImportError:
+    deflate = None
 
 
 # ---------------------------------------------------------------- helpers
@@ -204,7 +211,148 @@ def c_png_load(src, n, dst, ctx):
     ctx.screen.blit(image.load(bytes(src)), 0, 0)
 
 
+def c_zpal8(src, n, dst, ctx):
+    # raw deflate of [palette 1024][indices]; inflate in C, then the LUT
+    m = _inflate(src, ctx.zbuf)
+    _v_pal8w(ctx.zmv[1024:m], (m - 1024) >> 2, dst, ctx.zbuf)
+
+
+def _inflate(src, buf):
+    d = deflate.DeflateIO(io.BytesIO(bytes(src)), deflate.RAW, 15)
+    mv = memoryview(buf)
+    got = 0
+    while got < len(buf):
+        k = d.readinto(mv[got:])
+        if not k:
+            break
+        got += k
+    return got
+
+
+def c_probe(src, n, dst, ctx):
+    # Reports capabilities through the error channel (app v2 has no other).
+    import json
+    caps = {}
+    for name in ("_thread", "select", "deflate", "zlib", "io", "array",
+                 "uctypes", "rp2", "network", "framebuf", "asyncio"):
+        try:
+            __import__(name)
+            caps[name] = True
+        except Exception:
+            caps[name] = False
+    try:
+        import machine
+        caps["freq"] = machine.freq()
+    except Exception:
+        pass
+    try:
+        import micropython as m
+        caps["stack"] = m.stack_use()
+    except Exception:
+        pass
+    try:
+        import gc
+        caps["mem_free"] = gc.mem_free()
+        caps["mem_alloc"] = gc.mem_alloc()
+    except Exception:
+        pass
+    caps["display"] = [a for a in dir(display) if not a.startswith("_")]
+    caps["screen"] = [a for a in dir(ctx.screen) if not a.startswith("_")][:60]
+    raise RuntimeError("PROBE " + json.dumps(caps))
+
+
+# ------------------------------------------------- second-core presentation
+#
+# Core 1 owns blit + display.update; core 0 keeps receiving and decodes into
+# a back buffer.  The handoff is one flag: core 0 waits only until core 1 has
+# copied the back buffer (about 2 ms), never for the display transfer.
+
+class _Worker:
+    def __init__(self):
+        self.go = False
+        self.ctx = None
+        self.presented = 0
+        self.error = None
+        self.alive = True
+
+
+def _worker_loop(w):
+    while True:
+        if w.go:
+            try:
+                c = w.ctx
+                c.screen.blit(c.back, 0, 0)
+                w.go = False
+                display.update()
+                w.presented += 1
+            except Exception as exc:
+                w.error = repr(exc)
+                w.go = False
+        else:
+            time.sleep_us(30)
+
+
+def _worker():
+    import builtins
+    w = getattr(builtins, "_tufty_bench_worker", None)
+    if w is None:
+        import _thread
+        w = _Worker()
+        builtins._tufty_bench_worker = w
+        _thread.start_new_thread(_worker_loop, (w,))
+    return w
+
+
+def _wait_free(w):
+    t0 = time.ticks_ms()
+    while w.go:
+        if time.ticks_diff(time.ticks_ms(), t0) > 500:
+            raise RuntimeError("core1 stuck %s" % w.error)
+    if w.error:
+        e = w.error
+        w.error = None
+        raise RuntimeError("core1: " + e)
+
+
+def s_thread(ctx):
+    w = _worker()
+    _wait_free(w)
+    ctx.back = image(ctx.width, ctx.height)
+    ctx.back_raw = ctx.back.raw
+    ctx.worker = w
+    w.ctx = ctx
+    if ctx.cfg.get("codec") == "thr_zpal8":
+        s_zpal8(ctx)
+
+
+def c_thr_pal8w(src, n, dst, ctx):
+    w = ctx.worker
+    _wait_free(w)
+    _v_pal8w(src[1024:], (n - 1024) >> 2, ctx.back_raw, src)
+    w.go = True
+
+
+def c_thr_zpal8(src, n, dst, ctx):
+    w = ctx.worker
+    m = _inflate(src, ctx.zbuf)      # inflate before waiting: overlaps core 1
+    _wait_free(w)
+    _v_pal8w(ctx.zmv[1024:m], (m - 1024) >> 2, ctx.back_raw, ctx.zbuf)
+    w.go = True
+
+
+def c_thr_image(src, n, dst, ctx):
+    w = ctx.worker
+    _wait_free(w)
+    ctx.back.load_into(src)
+    w.go = True
+
+
 # ---------------------------------------------------------------- setup
+
+def s_zpal8(ctx):
+    ctx.zbuf = bytearray(1024 + ctx.width * ctx.height)
+    ctx.zmv = memoryview(ctx.zbuf)
+
 
 def s_rgb565(ctx):
     # Written byte by byte so no value ever needs a big integer.
@@ -253,6 +401,12 @@ CODECS = {
     "jpeg_load": c_jpeg_load,
     "png_into": c_png_into,
     "png_load": c_png_load,
+    "zpal8": c_zpal8,
+    "probe": c_probe,
+    "thr_pal8w": c_thr_pal8w,
+    "thr_zpal8": c_thr_zpal8,
+    "thr_jpeg": c_thr_image,
+    "thr_png": c_thr_image,
 }
 
 SETUP = {
@@ -260,4 +414,9 @@ SETUP = {
     "rgb565w": s_rgb565,
     "pal8f": s_fixed_palette,
     "tiles8": s_tiles8,
+    "zpal8": s_zpal8,
+    "thr_pal8w": s_thread,
+    "thr_zpal8": s_thread,
+    "thr_jpeg": s_thread,
+    "thr_png": s_thread,
 }

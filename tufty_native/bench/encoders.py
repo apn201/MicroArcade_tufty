@@ -141,6 +141,20 @@ class Pal8(Encoder):
         return palette_words(pal, 256) + idx.tobytes(), pal[idx]
 
 
+class ZPal8(Pal8):
+    """Pal8 payload compressed with raw deflate; inflated in C on the badge."""
+    codec = "zpal8"
+
+    def __init__(self, width, height, codec="zpal8", level=6, **params):
+        super().__init__(width, height, codec=codec, **params)
+        self.level = level
+
+    def encode(self, rgb):
+        raw, shown = super().encode(rgb)
+        z = zlib.compressobj(self.level, zlib.DEFLATED, -15)
+        return z.compress(raw) + z.flush(), shown
+
+
 class Pal4(Encoder):
     codec = "pal4"
 
@@ -256,7 +270,7 @@ class PNG8(Encoder):
 
 
 ENCODERS = {
-    "sink": Sink, "rgba": RGBA, "rgb565": RGB565, "pal8": Pal8, "pal4": Pal4,
+    "sink": Sink, "rgba": RGBA, "rgb565": RGB565, "pal8": Pal8, "zpal8": ZPal8, "pal4": Pal4,
     "pal8f": Pal8Fixed, "tiles8": Tiles8, "pal8il": Pal8Interlaced,
     "jpeg": JPEG, "png8": PNG8,
 }

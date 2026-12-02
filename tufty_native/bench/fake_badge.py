@@ -175,6 +175,7 @@ time_mod.ticks_us = lambda: int((_time.perf_counter() - _t0) * 1_000_000)
 time_mod.ticks_diff = lambda a, b: a - b
 time_mod.ticks_add = lambda a, b: a + b
 time_mod.sleep_ms = lambda ms: _time.sleep(ms / 1000)
+time_mod.sleep_us = lambda us: _time.sleep(us / 1_000_000)
 
 
 class Sock:
@@ -219,6 +220,26 @@ socket_mod.socket = Sock
 socket_mod.getaddrinfo = _socket.getaddrinfo
 socket_mod.SOCK_STREAM = _socket.SOCK_STREAM
 
+deflate_mod = types.ModuleType("deflate")
+deflate_mod.RAW, deflate_mod.ZLIB, deflate_mod.GZIP, deflate_mod.AUTO = 1, 2, 3, 0
+
+
+class _DeflateIO:
+    def __init__(self, stream, fmt=0, wbits=0):
+        import zlib
+        bits = {1: -15, 2: 15, 3: 31}.get(fmt, 47)
+        self.data = memoryview(zlib.decompress(stream.read(), bits))
+        self.at = 0
+
+    def readinto(self, buf):
+        n = min(len(buf), len(self.data) - self.at)
+        buf[:n] = self.data[self.at:self.at + n]
+        self.at += n
+        return n
+
+
+deflate_mod.DeflateIO = _DeflateIO
+
 gc_mod = types.ModuleType("gc")
 gc_mod.collect = lambda: None
 gc_mod.mem_free = lambda: 8_000_000
@@ -246,7 +267,8 @@ def main():
     settings.BENCH_PORT = args.port
     sys.modules.update({"micropython": micropython, "time": time_mod, "socket": socket_mod,
                         "gc": gc_mod, "wifi": wifi_mod, "machine": machine_mod,
-                        "settings": settings, "binascii": binascii})
+                        "settings": settings, "binascii": binascii,
+                        "deflate": deflate_mod})
     sys.modules.pop("network", None)
     for name, value in {
             "badge": Badge(), "screen": screen, "display": Display(), "image": ImageModule(),
