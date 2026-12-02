@@ -429,8 +429,6 @@ CODECS = {
     "png_load": c_png_load,
     "zpal8": c_zpal8,
     "probe": c_probe,
-    "probe2": c_probe2,
-    "pio_check": c_pio_check,
     "jpeg_win": c_img_win,
     "png_win": c_img_win,
     "pal8w_win": c_pal8w_win,
@@ -582,6 +580,9 @@ def c_pio_check(src, n, dst, ctx):
             b.poll()
     display.set_max_pio_clock(44_000_000)
     raise RuntimeError("PIOCHECK " + json.dumps(res))
+
+CODECS["probe2"] = c_probe2
+CODECS["pio_check"] = c_pio_check
 
 _GENERIC_ERRORS = []
 
