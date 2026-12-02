@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 12
+CODEC_VERSION = 13
 
 import time
 try:
@@ -26,6 +26,19 @@ try:
     import deflate
 except ImportError:
     deflate = None
+# Every import inside a function costs ~8 ms on Badgeware (its import hook
+# runs even for loaded modules): p010 traced 17 ms per core 1 handshake to
+# two such imports.  Hot paths use only these module-level names.
+try:
+    import machine
+    _M32 = machine.mem32
+except (ImportError, AttributeError):
+    machine = None
+    _M32 = None
+try:
+    import uctypes
+except ImportError:
+    uctypes = None
 
 
 # ---------------------------------------------------------------- helpers
@@ -671,11 +684,10 @@ def _snapshot(ranges):
 def _c1_find(ctx):
     import builtins
     import machine
-    import uctypes
     found = getattr(builtins, "_tufty_c1", None)
     if found:
         return found
-    m = machine.mem32
+    m = _M32
     fb = uctypes.addressof(ctx.screen.raw)
     ranges = _ranges(fb)
     img = image(ctx.width, ctx.height)
@@ -748,7 +760,6 @@ ARENA_LINES = ARENA_BACK1 + 76800   # 2 x 960 B line buffers, ends at 234368
 
 
 def _arena(ctx):
-    import uctypes
     if getattr(ctx, "arena", None) is None:
         if ctx.width != 160:
             raise RuntimeError("core1 arena needs LORES")
@@ -774,8 +785,7 @@ def _c1_load(ctx):
     code[0:len(blob)] = blob
     pa = _c1_params(ctx)
     # a previous test's last present may still be running from this arena
-    import machine
-    m = machine.mem32
+    m = _M32
     t0 = time.ticks_ms()
     while (m[pa] == 0x314A3143 and (m[pa + 8] & 0xFFFFFFFF) != (m[pa + 12] & 0xFFFFFFFF)
            and time.ticks_diff(time.ticks_ms(), t0) < 300):
@@ -790,8 +800,7 @@ def _c1_load(ctx):
 
 
 def _c1_go(ctx, job, buf_addr=0, pitch=0):
-    import machine
-    m = machine.mem32
+    m = _M32
     c1 = ctx.c1
     pa = _c1_params(ctx)
     asm = _asm()
@@ -826,24 +835,22 @@ def _c1_go(ctx, job, buf_addr=0, pitch=0):
 
 
 def _c1_wait(ctx, timeout_us=200000):
-    import machine
-    m = machine.mem32
+    m = _M32
     pa = _c1_params(ctx)
     t0 = time.ticks_us()
     while (m[pa + 12] & 0xFFFFFFFF) != (m[pa + 8] & 0xFFFFFFFF):
         if time.ticks_diff(time.ticks_us(), t0) > timeout_us:
             raise RuntimeError("core1 job did not finish")
-    m = machine.mem32
+    m = _M32
     return m[pa + 36] & 0xFFFFFFFF
 
 
 def s_c1(ctx):
-    import machine
     ctx.c1 = _c1_find(ctx)
     if "error" in ctx.c1:
         raise RuntimeError("C1FIND " + repr(ctx.c1))
     _c1_load(ctx)
-    m = machine.mem32
+    m = _M32
     pa = _c1_params(ctx)
     m[pa] = 0x314A3143
     m[pa + 16] = ctx.width
@@ -856,7 +863,6 @@ def s_c1(ctx):
     display.update()
     _c1_go(ctx, 0)                          # ping
     _c1_wait(ctx)
-    import uctypes
     ar = _arena(ctx)
     ctx.back = [image(ctx.width, ctx.height, uctypes.bytearray_at(ar + o, 76800))
                 for o in (ARENA_BACK0, ARENA_BACK1)]
@@ -869,7 +875,6 @@ def s_c1(ctx):
     ctx.back_win = [b.window(x0, y0, fw, fh) for b in ctx.back]
     off = (y0 * ctx.width + x0) * 4
     ctx.back_raw = [memoryview(b.raw)[off:] for b in ctx.back]
-    import uctypes
     ctx.back_addr = [uctypes.addressof(b.raw) for b in ctx.back]
     ctx.back_pitch = [b.stride // 4 for b in ctx.back]
     ctx.bi = 0
@@ -897,8 +902,7 @@ def c_c1_pal8w(src, n, dst, ctx):
 
 def c_c1_info(src, n, dst, ctx):
     import json
-    import machine
-    m = machine.mem32
+    m = _M32
     pa = _c1_params(ctx)
     out = dict(ctx.c1)
     for k in ("go", "done", "job"):
