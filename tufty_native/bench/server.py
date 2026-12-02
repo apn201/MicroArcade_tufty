@@ -39,7 +39,7 @@ T_FRAME, T_LOCAL, T_END, T_DONE = b"F"[0], b"L"[0], b"E"[0], b"D"[0]
 T_ACK, T_RESULT, T_ERROR = b"A"[0], b"R"[0], b"X"[0]
 
 SETUP_KEYS = ("mode", "vsync", "framerate", "freq", "pm", "present", "direct",
-              "poll_sleep", "poll_every", "codec")
+              "poll_sleep", "poll_every", "codec", "pio_clock")
 
 
 class Disconnected(Exception):
@@ -227,6 +227,7 @@ class Runner:
                 shown.append(None)
 
         setup = {k: t[k] for k in SETUP_KEYS if k in t}
+        setup["frame_w"], setup["frame_h"] = width, height
         setup.setdefault("codec", enc.codec)
         setup.setdefault("direct", enc.direct)
         blob = enc.blob()
@@ -261,6 +262,13 @@ class Runner:
             final = shown[-1]
 
         if enc.lossless and final is not None and setup.get("present", True) is not None:
+            sw, sh = (320, 240) if mode == "HIRES" else (160, 120)
+            if final.shape[:2] != (sh, sw):
+                # letterboxed: the rest of the screen stays opaque black
+                full = np.zeros((sh, sw, 3), np.uint8)
+                y0, x0 = (sh - final.shape[0]) // 2, (sw - final.shape[1]) // 2
+                full[y0:y0 + final.shape[0], x0:x0 + final.shape[1]] = final
+                final = full
             want = encoders.crc_of(final)
             got = result.get("crc") if kind == "local" else result.get("summary", {}).get("crc")
             if got is not None:
@@ -314,6 +322,10 @@ class Runner:
         if src is None:
             return
         tiles = [src] + ([shown] if shown is not None else [])
+        h = max(t.shape[0] for t in tiles)
+        tiles = [t if t.shape[0] == h else np.pad(
+            t, (((h - t.shape[0]) // 2, h - t.shape[0] - (h - t.shape[0]) // 2), (0, 0), (0, 0)))
+            for t in tiles]
         strip = np.concatenate(tiles, axis=1)
         img = Image.fromarray(strip)
         img = img.resize((img.width * 2, img.height * 2), Image.NEAREST)

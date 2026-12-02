@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 4
+CODEC_VERSION = 5
 
 import time
 try:
@@ -189,6 +189,25 @@ def c_pal8il(src, n, dst, ctx):
 def c_tiles8(src, n, dst, ctx):
     _v_tiles8(src, dst, ctx.pal, ctx.width >> 3, ctx.height >> 3, ctx.pitch,
               ctx.mask_bytes)
+
+
+def c_img_win(src, n, dst, ctx):
+    # letterboxed frame (e.g. 160x90 for 16:9) decoded into a screen window
+    ctx.win.load_into(src)
+
+
+def c_pal8w_win(src, n, dst, ctx):
+    _v_pal8w(src[1024:], (n - 1024) >> 2, ctx.win_raw, src)
+
+
+def s_win(ctx):
+    fw = ctx.cfg.get("frame_w", ctx.width)
+    fh = ctx.cfg.get("frame_h", ctx.height)
+    x0 = (ctx.width - fw) // 2
+    y0 = (ctx.height - fh) // 2
+    ctx.win = ctx.screen.window(x0, y0, fw, fh)
+    off = (y0 * ctx.pitch + x0) * 4
+    ctx.win_raw = memoryview(ctx.raw)[off:]
 
 
 def c_jpeg_into(src, n, dst, ctx):
@@ -403,13 +422,19 @@ CODECS = {
     "png_load": c_png_load,
     "zpal8": c_zpal8,
     "probe": c_probe,
+    "jpeg_win": c_img_win,
+    "png_win": c_img_win,
+    "pal8w_win": c_pal8w_win,
     "thr_pal8w": c_thr_pal8w,
     "thr_zpal8": c_thr_zpal8,
     "thr_jpeg": c_thr_image,
     "thr_png": c_thr_image,
 }
 
-SETUP = {
+_SETUP = {
+    "jpeg_win": s_win,
+    "png_win": s_win,
+    "pal8w_win": s_win,
     "rgb565": s_rgb565,
     "rgb565w": s_rgb565,
     "pal8f": s_fixed_palette,
@@ -420,3 +445,24 @@ SETUP = {
     "thr_jpeg": s_thread,
     "thr_png": s_thread,
 }
+
+
+def _generic_setup(ctx):
+    # Settings the v2 app does not know about, applied for every test.
+    display.set_max_pio_clock(int(ctx.cfg.get("pio_clock", 44_000_000)))
+
+
+class _Setups(dict):
+    # The app calls SETUP.get(codec): wrap every codec's setup (or none) so
+    # the generic settings always apply, without an app update.
+    def get(self, name, default=None):
+        base = dict.get(self, name)
+
+        def run(ctx):
+            _generic_setup(ctx)
+            if base:
+                base(ctx)
+        return run
+
+
+SETUP = _Setups(_SETUP)

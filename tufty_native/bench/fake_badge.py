@@ -90,6 +90,9 @@ class FakeImage:
     def text(self, *a, **k):
         pass
 
+    def window(self, x, y, w, h):
+        return _Window(self, x, y, w, h)
+
     def load_into(self, data):
         img = Image.open(io.BytesIO(bytes(data))).convert("RGB")
         if img.size != (self.width, self.height):
@@ -106,6 +109,24 @@ class FakeImage:
         dst = np.frombuffer(self.raw, np.uint8).reshape(self.height, self.width, 4).copy()
         dst[:h, :w] = src._rgba()[:h, :w]
         self.raw[:] = dst.tobytes()
+
+
+class _Window:
+    def __init__(self, parent, x, y, w, h):
+        self.p, self.x, self.y, self.width, self.height = parent, x, y, w, h
+
+    def load_into(self, data):
+        img = Image.open(io.BytesIO(bytes(data))).convert("RGB")
+        if img.size != (self.width, self.height):
+            raise ValueError("size mismatch")
+        arr = np.asarray(img)
+        pw = self.p.width
+        for row in range(self.height):
+            line = np.empty((self.width, 4), np.uint8)
+            line[:, :3] = arr[row]
+            line[:, 3] = 255
+            at = ((self.y + row) * pw + self.x) * 4
+            self.p.raw[at:at + self.width * 4] = line.tobytes()
 
 
 class ImageModule:
@@ -157,6 +178,9 @@ class Display:
         pass
 
     def set_framerate(self, rate):
+        pass
+
+    def set_max_pio_clock(self, hz):
         pass
 
 
