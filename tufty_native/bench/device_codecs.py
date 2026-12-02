@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 9
+CODEC_VERSION = 10
 
 import time
 try:
@@ -531,20 +531,41 @@ def _addr(buf):
 
 
 def c_pio_check(src, n, dst, ctx):
-    # Interactive: the person watching presses A if the pattern is clean,
-    # C if it shows junk.  25 s per clock, then "none".
+    # Interactive, run only in its own package when the person is ready:
+    # waits for B to start, then A = clean / C = junk for each clock.
     import json
     b = _badge_api()
     if b is None:
         raise RuntimeError("PIOCHECK no badge api")
     scr = ctx.screen
     res = {}
+    # Start only when the person is there: no timeout on this prompt.
+    display.set_max_pio_clock(44_000_000)
+    while True:
+        scr.pen = color.rgb(0, 0, 40)
+        scr.clear()
+        scr.pen = color.rgb(255, 255, 255)
+        scr.text("DISPLAY CLOCK TEST", 20, 30)
+        scr.text("press B to start", 30, 60)
+        scr.text("then A=clean C=junk", 16, 80)
+        display.update()
+        b.poll()
+        if b.pressed(BUTTON_B):
+            break
+        time.sleep_ms(30)
     for hz in ctx.cfg.get("clocks", [44_000_000]):
         display.set_max_pio_clock(int(hz))
         answer = None
         t0 = time.ticks_ms()
         k = 0
-        while time.ticks_diff(time.ticks_ms(), t0) < 12000:
+        # wait until every button is released, so a late press of the
+        # previous clock cannot answer this one
+        while True:
+            b.poll()
+            if not b.held():
+                break
+        t0 = time.ticks_ms()
+        while True:
             scr.pen = color.rgb(0, 0, 0)
             scr.clear()
             for i in range(8):
@@ -557,14 +578,17 @@ def c_pio_check(src, n, dst, ctx):
             scr.rectangle((k * 3) % 160, 80, 8, 40)
             scr.pen = color.rgb(255, 255, 255)
             scr.text("%.1f MHz" % (hz / 1e6), 40, 84)
-            scr.text("any button = CLEAN", 18, 100)
+            scr.text("A = clean  C = junk", 18, 100)
             display.update()
             b.poll()
-            if b.pressed():
+            if b.pressed(BUTTON_A):
                 answer = "clean"
                 break
+            if b.pressed(BUTTON_C):
+                answer = "junk"
+                break
             k += 1
-        res["%.1f" % (hz / 1e6)] = answer or "no press (junk or away)"
+        res["%.1f" % (hz / 1e6)] = answer or "no answer"
         t1 = time.ticks_ms()
         while time.ticks_diff(time.ticks_ms(), t1) < 400:
             b.poll()
@@ -719,7 +743,8 @@ def _c1_find(ctx):
 ARENA_CODE = 76800
 ARENA_PARAMS = 76800 + 1024
 ARENA_BACK0 = 76800 + 2048
-ARENA_BACK1 = ARENA_BACK0 + 76800   # ends at 232448, inside 307200
+ARENA_BACK1 = ARENA_BACK0 + 76800
+ARENA_LINES = ARENA_BACK1 + 76800   # 2 x 960 B line buffers, ends at 234368
 
 
 def _arena(ctx):
@@ -821,6 +846,8 @@ def s_c1(ctx):
     m[pa + 20] = ctx.height
     m[pa + 24] = ctx.cfg.get("pio_sm", 0)
     m[pa + 44] = ctx.cfg.get("dma_ch", 0)
+    m[pa + 48] = _arena(ctx) + ARENA_LINES
+    ctx.c1_job = ctx.cfg.get("c1_job", 2)
     # apply the display clock to the PIO state machine once
     display.update()
     _c1_go(ctx, 0)                          # ping
@@ -849,7 +876,7 @@ def _c1_present(ctx):
     i = ctx.bi
     if ctx.c1_busy:
         _c1_wait(ctx)
-    _c1_go(ctx, 1, ctx.back_addr[i], ctx.back_pitch[i])
+    _c1_go(ctx, ctx.c1_job, ctx.back_addr[i], ctx.back_pitch[i])
     ctx.c1_busy = True
     ctx.bi = i ^ 1
 
@@ -890,7 +917,7 @@ def c_c1_present_local(src, n, dst, ctx):
     if not ctx.c1_busy and bytes(src[0:2]) == b"\xff\xd8":
         ctx.back[0].load_into(src)
         ctx.c1_busy = True
-    _c1_go(ctx, 1, ctx.back_addr[0], ctx.back_pitch[0])
+    _c1_go(ctx, ctx.c1_job, ctx.back_addr[0], ctx.back_pitch[0])
     _c1_wait(ctx)
 
 

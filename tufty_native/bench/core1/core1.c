@@ -39,6 +39,7 @@ typedef struct {
     volatile uint32_t us;         // 36 duration of the last job
     volatile uint32_t pitch;      // 40 source row pitch in pixels
     uint32_t dma_ch;              // 44 the display driver's DMA channel
+    uint32_t line0;               // 48 two line buffers of 2*height words each
 } params_t;
 
 #define DMA_BASE  0x50000000u
@@ -56,7 +57,9 @@ static inline void wait_drained(uint32_t stall) {
     while (!(REG(PIO_FDEBUG) & stall)) { }
 }
 
-static void present(params_t *p) {
+// Job 1, CPU version (p007): polls the FIFO for every byte.  CPU bound at
+// ~18 ms per frame whatever the display clock.
+static void present_cpu(params_t *p) {
     const uint32_t sm = p->sm;
     const uint32_t txf = PIO_TXF0 + 4 * sm;
     const uint32_t full = 1u << (16 + sm);
@@ -64,24 +67,21 @@ static void present(params_t *p) {
     const uint32_t w = p->width, h = p->height, pitch = p->pitch;
     const uint32_t *fb = (const uint32_t *)p->buf;
 
-    // The firmware leaves its last column's DMA running after update().
     while (REG(DMA_BASE + 0x40 * p->dma_ch + 0x0C) & DMA_BUSY) { }
     wait_drained(stall);
-
-    REG(SIO_OUT_CLR) = (1u << PIN_CS) | (1u << PIN_DC);   // select, command
+    REG(SIO_OUT_CLR) = (1u << PIN_CS) | (1u << PIN_DC);
     put_byte(txf, full, RAMWR);
     wait_drained(stall);
-    REG(SIO_OUT_SET) = 1u << PIN_DC;                       // data
-
+    REG(SIO_OUT_SET) = 1u << PIN_DC;
     for (uint32_t x = 0; x < w; x++) {
-        for (uint32_t rep = 0; rep < 2; rep++) {           // doubled columns
+        for (uint32_t rep = 0; rep < 2; rep++) {
             const uint32_t *col = fb + x;
             for (uint32_t y = 0; y < h; y++) {
                 uint32_t src = col[y * pitch];
                 uint32_t px = ((src & 0xF8u) << 8) | ((src & 0xFC00u) >> 5) |
                               ((src & 0xF80000u) >> 19);
                 uint32_t hi = px >> 8, lo = px & 0xFFu;
-                put_byte(txf, full, hi);                   // doubled rows
+                put_byte(txf, full, hi);
                 put_byte(txf, full, lo);
                 put_byte(txf, full, hi);
                 put_byte(txf, full, lo);
@@ -92,11 +92,56 @@ static void present(params_t *p) {
     REG(SIO_OUT_SET) = 1u << PIN_CS;
 }
 
+// Job 2, DMA version (p008): what the firmware's update() does.  Convert one
+// source column into a line buffer (both doubled output columns), let the
+// display driver's own DMA channel (configured: 8-bit, read increment, write
+// the PIO TX FIFO, paced by its DREQ) send it while the next column is
+// converted into the other line buffer.
+static void present_dma(params_t *p) {
+    const uint32_t sm = p->sm;
+    const uint32_t txf = PIO_TXF0 + 4 * sm;
+    const uint32_t full = 1u << (16 + sm);
+    const uint32_t stall = 1u << (24 + sm);
+    const uint32_t w = p->width, h = p->height, pitch = p->pitch;
+    const uint32_t *fb = (const uint32_t *)p->buf;
+    const uint32_t ch = DMA_BASE + 0x40 * p->dma_ch;
+    uint32_t *line[2] = { (uint32_t *)p->line0, (uint32_t *)(p->line0 + 4 * 2 * h) };
+
+    while (REG(ch + 0x0C) & DMA_BUSY) { }
+    wait_drained(stall);
+    REG(SIO_OUT_CLR) = (1u << PIN_CS) | (1u << PIN_DC);
+    put_byte(txf, full, RAMWR);
+    wait_drained(stall);
+    REG(SIO_OUT_SET) = 1u << PIN_DC;
+
+    for (uint32_t x = 0; x < w; x++) {
+        uint32_t *buf = line[x & 1];
+        const uint32_t *col = fb + x;
+        for (uint32_t y = 0; y < h; y++) {
+            uint32_t src = col[y * pitch];
+            uint32_t px = ((src & 0xF8u) << 8) | ((src & 0xFC00u) >> 5) |
+                          ((src & 0xF80000u) >> 19);
+            px = ((px & 0xFFu) << 8) | (px >> 8);          // byte swap
+            uint32_t doubled = px | (px << 16);
+            buf[y] = doubled;
+            buf[h + y] = doubled;
+        }
+        while (REG(ch + 0x0C) & DMA_BUSY) { }
+        REG(ch + 0x08) = 2 * h * 4;                        // TRANS_COUNT (bytes)
+        REG(ch + 0x3C) = (uint32_t)buf;                    // AL3_READ_ADDR_TRIG
+    }
+    while (REG(ch + 0x0C) & DMA_BUSY) { }
+    wait_drained(stall);
+    REG(SIO_OUT_SET) = 1u << PIN_CS;
+}
+
 void core1_job(params_t *p) {
     p->started = p->started + 1;
     uint32_t t0 = REG(TIMER0_RAWL);
     if (p->job == 1) {
-        present(p);
+        present_cpu(p);
+    } else if (p->job == 2) {
+        present_dma(p);
     } else {
         p->counter = p->counter + 1;
     }
