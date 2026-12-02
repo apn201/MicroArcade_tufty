@@ -36,7 +36,8 @@ line shows the measured delay from send to shown.
 There is also a headless mode with no window:
 
 ```powershell
-python .\tufty_native\capture\app.py --window "Cyberpunk" --headless --keys "A=a,C=d,UP=w,DOWN=s,B=space"
+python .\tufty_native\capture\app.py --profile "Cyberpunk 2077" --headless
+python .\tufty_native\capture\app.py --window screen1 --headless --keys "A=a,C=d,UP=w,DOWN=s,B=space"
 ```
 
 ## How it works
