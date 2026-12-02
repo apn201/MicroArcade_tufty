@@ -27,6 +27,7 @@ SINK = {"enc": "sink", "present": True, "frames": 120}
 LD = {"kind": "local", "reps": 20}
 
 TESTS = [
+    dict(kind="local", reps=1, name="A_probe", enc="sink", p={"size": 4}, codec="probe"),
     dict(P, name="A_pres_44_vs"),
     dict(P, name="A_pres_44_novs", vsync=False),
     dict(P, name="A_pres_62_novs", vsync=False, pio_clock=62_500_000),

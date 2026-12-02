@@ -276,6 +276,13 @@ def c_probe(src, n, dst, ctx):
     except Exception:
         pass
     caps["display"] = [a for a in dir(display) if not a.startswith("_")]
+    caps["generic_errors"] = _GENERIC_ERRORS
+    for hz in (44_000_000, 83_333_333):
+        try:
+            display.set_max_pio_clock(hz)
+            caps["pio_%d" % hz] = "ok"
+        except Exception as exc:
+            caps["pio_%d" % hz] = repr(exc)
     caps["screen"] = [a for a in dir(ctx.screen) if not a.startswith("_")][:60]
     raise RuntimeError("PROBE " + json.dumps(caps))
 
@@ -447,22 +454,30 @@ _SETUP = {
 }
 
 
+_GENERIC_ERRORS = []
+
+
 def _generic_setup(ctx):
     # Settings the v2 app does not know about, applied for every test.
-    display.set_max_pio_clock(int(ctx.cfg.get("pio_clock", 44_000_000)))
+    # Never fatal: a failure is kept for the probe codec to report.
+    hz = int(ctx.cfg.get("pio_clock", 44_000_000))
+    try:
+        display.set_max_pio_clock(hz)
+    except Exception as exc:
+        _GENERIC_ERRORS.append("pio %d: %r" % (hz, exc))
+        del _GENERIC_ERRORS[:-4]
 
 
-class _Setups(dict):
-    # The app calls SETUP.get(codec): wrap every codec's setup (or none) so
-    # the generic settings always apply, without an app update.
-    def get(self, name, default=None):
-        base = dict.get(self, name)
-
-        def run(ctx):
-            _generic_setup(ctx)
-            if base:
-                base(ctx)
-        return run
+def _wrap(base):
+    def run(ctx):
+        _generic_setup(ctx)
+        if base:
+            base(ctx)
+    return run
 
 
-SETUP = _Setups(_SETUP)
+# A plain dict (MicroPython's native dict methods reject subclasses): every
+# codec gets a setup that applies the generic settings first.
+SETUP = {}
+for _name in CODECS:
+    SETUP[_name] = _wrap(_SETUP.get(_name))
