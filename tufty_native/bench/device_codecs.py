@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 8
+CODEC_VERSION = 9
 
 import time
 try:
@@ -458,26 +458,12 @@ _SETUP = {
 # ------------------------------------------------- hardware probing (p005)
 
 def _badge_api():
-    # badge lives in the launcher's globals, not in exec'd code: look for it
-    # in builtins, the badgeware package and every loaded module.
-    import sys
-    import builtins
-    if hasattr(builtins, "badge"):
-        return builtins.badge
+    # builtins.badge goes into MicroPython's builtins override dict: a bare
+    # name lookup finds it, hasattr(builtins, ...) does not.
     try:
-        import badgeware
-        if hasattr(badgeware, "badge"):
-            return badgeware.badge
-    except Exception:
-        pass
-    for mod in list(sys.modules.values()):
-        try:
-            b = getattr(mod, "badge", None)
-            if b is not None and hasattr(b, "poll"):
-                return b
-        except Exception:
-            pass
-    return None
+        return badge
+    except NameError:
+        return None
 
 
 def c_probe2(src, n, dst, ctx):
@@ -725,14 +711,28 @@ def _c1_find(ctx):
     return info
 
 
-def _c1_params(ctx):
+# While in LORES the framebuffer (fast SRAM, sized for HIRES) uses only its
+# first 76800 bytes.  The rest is our arena: core 1's code, its parameter
+# block and two back buffers, all in SRAM.  p006's first run kept them in
+# PSRAM, and core 1's column-order reads missed the XIP cache every pixel
+# (43 ms per present instead of ~7).
+ARENA_CODE = 76800
+ARENA_PARAMS = 76800 + 1024
+ARENA_BACK0 = 76800 + 2048
+ARENA_BACK1 = ARENA_BACK0 + 76800   # ends at 232448, inside 307200
+
+
+def _arena(ctx):
     import uctypes
-    import machine
-    p = getattr(ctx, "c1p", None)
-    if p is None:
-        p = bytearray(64)
-        ctx.c1p = p
-    return uctypes.addressof(p)
+    if getattr(ctx, "arena", None) is None:
+        if ctx.width != 160:
+            raise RuntimeError("core1 arena needs LORES")
+        ctx.arena = uctypes.addressof(ctx.screen.raw)
+    return ctx.arena
+
+
+def _c1_params(ctx):
+    return _arena(ctx) + ARENA_PARAMS
 
 
 def _c1_load(ctx):
@@ -741,19 +741,25 @@ def _c1_load(ctx):
     import builtins
     import uctypes
     blob = ctx.blob
-    if not blob:
-        raise RuntimeError("core1 blob missing")
-    code = bytearray(len(blob) + 16)
-    base = uctypes.addressof(code)
-    off = (-base) & 7
-    code[off:off + len(blob)] = blob
-    entry = base + off
+    if not blob or len(blob) > 1024:
+        raise RuntimeError("core1 blob missing or too big")
+    entry = _arena(ctx) + ARENA_CODE
+    code = uctypes.bytearray_at(entry, 1024)
+    off = 0
+    code[0:len(blob)] = blob
     pa = _c1_params(ctx)
+    # a previous test's last present may still be running from this arena
+    import machine
+    m = machine.mem32
+    t0 = time.ticks_ms()
+    while (m[pa] == 0x314A3143 and (m[pa + 8] & 0xFFFFFFFF) != (m[pa + 12] & 0xFFFFFFFF)
+           and time.ticks_diff(time.ticks_ms(), t0) < 300):
+        pass
+    uctypes.bytearray_at(pa, 64)[:] = bytes(64)
     slot = blob.find(b"\x77\x5e\xa5\xc1")
     if slot < 0:
         raise RuntimeError("core1 params slot missing")
     code[off + slot:off + slot + 4] = pa.to_bytes(4, "little")
-    builtins._tufty_c1_code = code          # never collected while in use
     ctx.c1_entry = entry
     return entry
 
@@ -819,7 +825,13 @@ def s_c1(ctx):
     display.update()
     _c1_go(ctx, 0)                          # ping
     _c1_wait(ctx)
-    ctx.back = [image(ctx.width, ctx.height), image(ctx.width, ctx.height)]
+    import uctypes
+    ar = _arena(ctx)
+    ctx.back = [image(ctx.width, ctx.height, uctypes.bytearray_at(ar + o, 76800))
+                for o in (ARENA_BACK0, ARENA_BACK1)]
+    for bk in ctx.back:
+        bk.pen = color.rgb(0, 0, 0)
+        bk.clear()
     fw = ctx.cfg.get("frame_w", ctx.width)
     fh = ctx.cfg.get("frame_h", ctx.height)
     x0, y0 = (ctx.width - fw) // 2, (ctx.height - fh) // 2
