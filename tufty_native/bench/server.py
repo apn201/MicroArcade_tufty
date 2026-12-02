@@ -39,7 +39,7 @@ T_FRAME, T_LOCAL, T_END, T_DONE = b"F"[0], b"L"[0], b"E"[0], b"D"[0]
 T_ACK, T_RESULT, T_ERROR = b"A"[0], b"R"[0], b"X"[0]
 
 SETUP_KEYS = ("mode", "vsync", "framerate", "freq", "pm", "present", "direct",
-              "poll_sleep", "poll_every", "codec", "pio_clock")
+              "poll_sleep", "poll_every", "codec", "pio_clock", "clocks")
 
 
 class Disconnected(Exception):

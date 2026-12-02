@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 5
+CODEC_VERSION = 6
 
 import time
 try:
@@ -429,6 +429,8 @@ CODECS = {
     "png_load": c_png_load,
     "zpal8": c_zpal8,
     "probe": c_probe,
+    "probe2": c_probe2,
+    "pio_check": c_pio_check,
     "jpeg_win": c_img_win,
     "png_win": c_img_win,
     "pal8w_win": c_pal8w_win,
@@ -453,6 +455,133 @@ _SETUP = {
     "thr_png": s_thread,
 }
 
+
+
+# ------------------------------------------------- hardware probing (p005)
+
+def _badge_api():
+    # badge/BUTTON_* live in the launcher's globals, not in exec'd code.
+    import sys
+    for name in ("badgeware", "__main__"):
+        mod = sys.modules.get(name)
+        if mod is not None and hasattr(mod, "badge"):
+            return mod
+    import builtins
+    if hasattr(builtins, "badge"):
+        return builtins
+    return None
+
+
+def c_probe2(src, n, dst, ctx):
+    import json
+    import sys
+    import machine
+    out = {}
+    m = machine.mem32
+    out["mpy"] = getattr(sys.implementation, "_mpy", None)
+    out["asm_thumb"] = hasattr(micropython, "asm_thumb")
+    sev = None
+    try:
+        ns = {"micropython": micropython}
+        exec("@micropython.asm_thumb\ndef f(r0, r1):\n    add(r0, r0, r1)\n", ns)
+        out["asm_add"] = ns["f"](2, 3)
+        exec("@micropython.asm_thumb\ndef sev():\n    data(2, 0xbf40)\n", ns)
+        sev = ns["sev"]
+        sev()
+        out["sev"] = "ok"
+    except Exception as exc:
+        out["asm_err"] = repr(exc)
+    out["cpuid"] = m[0xD0000000]
+    out["vtor"] = hex(m[0xE000ED08] & 0xFFFFFFFF)
+    out["fifo_st"] = m[0xD0000050] & 0xF
+    drained = []
+    while (m[0xD0000050] & 1) and len(drained) < 16:
+        drained.append(m[0xD0000058] & 0xFFFFFFFF)
+    out["drained"] = drained
+    if m[0xD0000050] & 2:
+        m[0xD0000054] = 0
+        if sev:
+            sev()
+        t0 = time.ticks_us()
+        echo = None
+        while time.ticks_diff(time.ticks_us(), t0) < 20000:
+            if m[0xD0000050] & 1:
+                echo = m[0xD0000058] & 0xFFFFFFFF
+                break
+        out["echo"] = echo
+        out["echo_us"] = time.ticks_diff(time.ticks_us(), t0)
+    base = 0x50300000
+    out["pio1_ctrl"] = m[base] & 0xF
+    sms = {}
+    for sm in range(4):
+        o = base + 0xC8 + sm * 0x18
+        sms[sm] = [hex(m[o + k * 4] & 0xFFFFFFFF) for k in range(6)]
+    out["pio1_sm"] = sms
+    dmas = []
+    for ch in range(16):
+        b = 0x50000000 + ch * 0x40
+        wa = m[b + 4] & 0xFFFFFFFF
+        if 0x50300010 <= wa < 0x50300020:
+            dmas.append([ch, hex(wa), hex(m[b + 0xC] & 0xFFFFFFFF)])
+    out["dma_to_pio1"] = dmas
+    out["raw_addr"] = hex(_addr(ctx.raw))
+    out["staging_like"] = hex(_addr(bytearray(16)))
+    api = _badge_api()
+    out["badge_api"] = getattr(api, "__name__", None) if api else None
+    raise RuntimeError("PROBE2 " + json.dumps(out))
+
+
+def _addr(buf):
+    import uctypes
+    return uctypes.addressof(buf)
+
+
+def c_pio_check(src, n, dst, ctx):
+    # Interactive: the person watching presses A if the pattern is clean,
+    # C if it shows junk.  25 s per clock, then "none".
+    import json
+    api = _badge_api()
+    if api is None:
+        raise RuntimeError("PIOCHECK no badge api")
+    b = api.badge
+    BA = getattr(api, "BUTTON_A")
+    BC = getattr(api, "BUTTON_C")
+    scr = ctx.screen
+    res = {}
+    for hz in ctx.cfg.get("clocks", [44_000_000]):
+        display.set_max_pio_clock(int(hz))
+        answer = None
+        t0 = time.ticks_ms()
+        k = 0
+        while time.ticks_diff(time.ticks_ms(), t0) < 25000:
+            scr.pen = color.rgb(0, 0, 0)
+            scr.clear()
+            for i in range(8):
+                scr.pen = color.rgb(255 * (i & 1), 255 * ((i >> 1) & 1), 255 * ((i >> 2) & 1))
+                scr.rectangle(i * 20, 0, 20, 40)
+            for y in range(40, 80, 2):
+                scr.pen = color.rgb(255, 255, 255) if (y >> 1) & 1 else color.rgb(255, 0, 0)
+                scr.rectangle(0, y, 160, 1)
+            scr.pen = color.rgb(255, 255, 0)
+            scr.rectangle((k * 3) % 160, 80, 8, 40)
+            scr.pen = color.rgb(255, 255, 255)
+            scr.text("%.1f MHz" % (hz / 1e6), 40, 84)
+            scr.text("A = clean   C = junk", 20, 100)
+            display.update()
+            b.poll()
+            if b.pressed(BA):
+                answer = "clean"
+                break
+            if b.pressed(BC):
+                answer = "junk"
+                break
+            k += 1
+        res["%.1f" % (hz / 1e6)] = answer
+        t1 = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), t1) < 400:
+            b.poll()
+    display.set_max_pio_clock(44_000_000)
+    raise RuntimeError("PIOCHECK " + json.dumps(res))
 
 _GENERIC_ERRORS = []
 
