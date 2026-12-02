@@ -316,6 +316,10 @@ class Runner:
                "pres_ms": round(statistics.mean(a[4] for a in acks) / 1000, 2) if acks else None,
                "wait_ms": round(statistics.mean(a[5] for a in acks) / 1000, 2) if acks else None,
                "summary": summary, "errors": errors[:3], "error_count": len(errors)}
+        gaps = [(acks[i][6] - acks[i - 1][6]) * 1000 for i in range(1, n)]
+        if gaps:
+            out["gap95_ms"] = round(pct(gaps, 0.95), 1)
+            out["gapmax_ms"] = round(max(gaps), 1)
         return out
 
     def save_sample(self, index, name, src, shown):
@@ -341,7 +345,7 @@ class Runner:
         self.log("  " + self.row(result))
 
     COLS = ("name", "bytes", "fps", "kBps", "rtt_ms", "recv_ms", "dec_ms",
-            "pres_ms", "wait_ms", "psnr", "crc_ok", "note")
+            "pres_ms", "wait_ms", "gap95_ms", "gapmax_ms", "psnr", "crc_ok", "note")
 
     def row(self, r):
         def fmt(v):
