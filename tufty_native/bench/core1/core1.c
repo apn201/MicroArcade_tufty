@@ -41,6 +41,7 @@ typedef struct {
     uint32_t dma_ch;              // 44 the display driver's DMA channel
     uint32_t line0;               // 48 two line buffers of 2*height words each
     volatile uint32_t t_start;    // 52 TIMER0 low word when the job began
+    volatile uint32_t t_end;      // 56 TIMER0 low word just before `finished`
 } params_t;
 
 #define DMA_BASE  0x50000000u
@@ -147,7 +148,8 @@ void core1_job(params_t *p) {
     } else {
         p->counter = p->counter + 1;
     }
-    p->us = REG(TIMER0_RAWL) - t0;
+    p->t_end = REG(TIMER0_RAWL);
+    p->us = p->t_end - t0;
     __asm volatile("dmb" ::: "memory");
     p->finished = p->finished + 1;
     __asm volatile("dsb; sev" ::: "memory");

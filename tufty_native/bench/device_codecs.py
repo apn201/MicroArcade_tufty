@@ -18,7 +18,7 @@
 # and stores only.  Large constants never appear inside viper code because a
 # literal above the small-int range becomes a heap object there.
 
-CODEC_VERSION = 11
+CODEC_VERSION = 12
 
 import time
 try:
@@ -919,6 +919,20 @@ def c_c1_info(src, n, dst, ctx):
         out[label + "_trip_us"] = trips
         out[label + "_wake_us"] = wakes
     ctx.cfg["c1_resev"] = True
+    # where do the 17 ms go?  every stage on TIMER0 (1 us, shared by cores)
+    T = 0x400B0028
+    trace = []
+    for _ in range(4):
+        a = m[T] & 0xFFFFFFFF
+        _c1_go(ctx, 0)
+        b = m[T] & 0xFFFFFFFF
+        while (m[pa + 12] & 0xFFFFFFFF) != (m[pa + 8] & 0xFFFFFFFF):
+            pass
+        c = m[T] & 0xFFFFFFFF
+        trace.append({"go_call": b - a, "c1_start": (m[pa + 52] - ctx.c1_t_go) & 0xFFFFFFFF,
+                      "c1_end_after_go": (m[pa + 56] - ctx.c1_t_go) & 0xFFFFFFFF,
+                      "seen_finished": c - b, "t_go_after_call_start": (ctx.c1_t_go - a) & 0xFFFFFFFF})
+    out["trace"] = trace
     for job in (1, 2):
         _c1_go(ctx, job, ctx.back_addr[0], ctx.back_pitch[0])
         _c1_wait(ctx)
