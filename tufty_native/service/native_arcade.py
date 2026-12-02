@@ -2,14 +2,25 @@
 
 This is intentionally separate from ``service/microstream``'s UDP/M5 wire
 protocol.  It reuses only the PC-side game sources and kiosk state machine.
-The badge owns a retained 160x120 XRGB framebuffer and receives a full raw
-keyframe followed by raw changed tiles over one reliable TCP connection.
+
+Protocol v2 (badge app v2): every new, changed frame is one 256-colour PNG
+of the picture's own size (the badge centres it on its 160x120 screen), and
+an unchanged screen costs only a heartbeat.  The badge decodes on core 0
+while core 1 presents the previous frame; tufty_native/bench measured this
+at 53 fps for full 160x120 frames and 68 fps for 160x90.
+
+Protocol v1 (older badge apps): a full raw XRGB keyframe followed by raw
+changed tiles.  Still served to v1 badges.
 """
 
+import io
 import select
 import socket
 import struct
 import time
+
+import numpy as np
+from PIL import Image
 
 from microstream import protocol as P
 from microstream.codec import Scaler, to_tufty_xrgb_bytes
@@ -20,11 +31,15 @@ HELLO = b"TARC"
 HELLO_ACK = b"TARA"
 FRAME = b"TFRM"
 VERSION = 1
+VERSION_PNG = 2
 ACK = ord("A")
 INPUT = ord("I")
 
 ENC_XRGB = 2
 ENC_XRGB_TILES = 4
+ENC_HEARTBEAT = 5
+ENC_PNG = 6
+PNG_COLORS = 256
 TILE_SIZE = 20
 HEADER_BYTES = 15
 HEARTBEAT_MS = 1000
@@ -59,6 +74,33 @@ def map_buttons(bits):
     if bits & NATIVE_C:
         out |= P.BTN_RIGHT
     return out
+
+
+def scale_content(rgb, width, height, crop=None, pixel_aspect=1.0):
+    """Scale a source frame to fit width x height without padding: the badge
+    centres the picture, so letterbox bars cost neither bytes nor decode."""
+    img = Image.fromarray(rgb)
+    if crop:
+        x, y, w, h = crop
+        img = img.crop((x, y, x + w, y + h))
+    src_aspect = img.width / (img.height * pixel_aspect)
+    if src_aspect > width / height:
+        dw, dh = width, max(1, round(width / src_aspect))
+    else:
+        dw, dh = max(1, round(height * src_aspect)), height
+    # BOX averages every source pixel that lands in a destination one
+    # (nearest-neighbour makes DOOM's wall textures strobe).
+    return np.asarray(img.resize((dw, dh), Image.BOX), dtype=np.uint8)
+
+
+def png8_payload(rgb, colors=PNG_COLORS):
+    """Adaptive-palette PNG.  A frame with no more than `colors` colours (DOS
+    titles, menus) is exact; others get the best octree palette."""
+    img = Image.fromarray(rgb).quantize(colors=colors, method=Image.Quantize.FASTOCTREE,
+                                        dither=Image.Dither.NONE)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", compress_level=6)
+    return buf.getvalue()
 
 
 def changed_tile_payload(previous, current, width, height, tile=TILE_SIZE):
@@ -109,6 +151,8 @@ class NativeArcadeServer:
         self.listener.setblocking(False)
         self.client = None
         self.handshaken = False
+        self.client_version = VERSION
+        self.last_png_key = None
         self.rx = bytearray()
         # At most one record waits in user space. Blocking sendall() on a
         # 75kB keyframe starves both source polling and button handling.
@@ -128,6 +172,11 @@ class NativeArcadeServer:
         self.last_wire_ms = 0
         self.last_stats = time.monotonic()
         self.sent = self.acked = self.bytes_sent = self.inputs = 0
+        self.src_frames = 0
+        # running totals for front ends (report() resets the per-period ones)
+        self.total_sent = self.total_acked = self.total_bytes = 0
+        self.last_delay_ms = 0.0          # send to badge-shown, smoothed
+        self.running = True
 
     def active_profile(self):
         return getattr(self.source, "profile", None) or self.profile
@@ -151,6 +200,7 @@ class NativeArcadeServer:
         print("geometry: %dx%d crop=%s aspect=%.2f" % (width, height, crop, aspect))
 
     def force_keyframe(self):
+        self.last_png_key = None
         self.reference = None
         self.pending = {}
         self.last_keyframe = 0
@@ -223,18 +273,21 @@ class NativeArcadeServer:
             return False
         hello = bytes(self.rx[:9])
         del self.rx[:9]
-        if hello[:4] != HELLO or hello[4] != VERSION:
+        if hello[:4] != HELLO or hello[4] not in (VERSION, VERSION_PNG):
             self.close_client("bad hello")
             return False
+        self.client_version = hello[4]
         panel = struct.unpack_from("<HH", hello, 5)
         if panel != (320, 240):
             self.close_client("wrong panel")
             return False
-        self.queue_packet(HELLO_ACK + struct.pack("<BHH", VERSION, self.width, self.height))
+        self.queue_packet(HELLO_ACK + struct.pack("<BHH", self.client_version,
+                                                  self.width, self.height))
         self.handshaken = True
         self.force_keyframe()
-        print("client %s:%d connected 160x120 tiles=%d" % (
-            self.client_address[0], self.client_address[1], self.tile))
+        print("client %s:%d connected 160x120 %s" % (
+            self.client_address[0], self.client_address[1],
+            "png8 v2" if self.client_version == VERSION_PNG else "tiles=%d" % self.tile))
         return True
 
     def apply_buttons(self, native_bits):
@@ -271,8 +324,12 @@ class NativeArcadeServer:
             if kind == ACK:
                 frame_id, _decode_us, _blit_us, _present_us = struct.unpack_from("<HIII", record, 1)
                 if frame_id in self.pending:
-                    del self.pending[frame_id]
+                    sent_at = self.pending.pop(frame_id)
                     self.acked += 1
+                    self.total_acked += 1
+                    if isinstance(sent_at, float):
+                        delay = (time.monotonic() - sent_at) * 1000
+                        self.last_delay_ms += (delay - self.last_delay_ms) * 0.2
             elif kind == INPUT:
                 _input_id, buttons = struct.unpack_from("<IH", record, 1)
                 self.inputs += 1
@@ -304,6 +361,7 @@ class NativeArcadeServer:
     def poll_source(self):
         frame = self.source.poll()
         if frame is not None:
+            self.src_frames += 1
             self.latest, self.state = frame
             self.sync_geometry()
 
@@ -314,6 +372,9 @@ class NativeArcadeServer:
         # preserves frame order, and this keeps latency bounded on scenes that
         # change most of the screen (such as DOOM).
         if self.tx or len(self.pending) >= self.window:
+            return
+        if self.client_version == VERSION_PNG:
+            self.send_png_frame(now)
             return
         raw = to_tufty_xrgb_bytes(self.scaler.scale(self.latest))
         keyframe = self.reference is None or now - self.last_keyframe >= self.keyframe_ms
@@ -337,16 +398,37 @@ class NativeArcadeServer:
         if keyframe:
             self.last_keyframe = now
 
+    def send_png_frame(self, now):
+        _width, _height, crop, aspect = self.geometry
+        rgb = scale_content(self.latest, self.width, self.height, crop, aspect)
+        key = (rgb.shape, rgb.tobytes())
+        if key == self.last_png_key:
+            self.send_heartbeat(now)
+            return
+        payload = png8_payload(rgb)
+        self.sequence = (self.sequence + 1) & 0xFFFF
+        self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_PNG, self.sequence,
+                                              rgb.shape[1], rgb.shape[0], len(payload)) + payload)
+        self.pending[self.sequence] = time.monotonic()
+        self.last_png_key = key
+        self.sent += 1
+        self.total_sent += 1
+        self.bytes_sent += len(payload)
+        self.total_bytes += len(payload)
+        self.last_wire_ms = now
+
     def send_heartbeat(self, now):
         """Prove a quiet server is alive and give the badge a watchdog edge."""
         if now - self.last_wire_ms < HEARTBEAT_MS or self.tx or len(self.pending) >= self.window:
             return
         self.sequence = (self.sequence + 1) & 0xFFFF
-        # A zero-tile update is a no-op which every already-installed native
-        # client understands.  Do not introduce a new wire encoding for a
-        # heartbeat until all badges have received the corresponding client.
-        self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_XRGB_TILES, self.sequence,
-                                              self.width, self.height, 1) + b"\x00")
+        if self.client_version == VERSION_PNG:
+            self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_HEARTBEAT, self.sequence,
+                                                  self.width, self.height, 0))
+        else:
+            # A zero-tile update is a no-op every v1 client understands.
+            self.queue_packet(FRAME + struct.pack("<BHHHI", ENC_XRGB_TILES, self.sequence,
+                                                  self.width, self.height, 1) + b"\x00")
         self.pending[self.sequence] = None
         self.last_wire_ms = now
 
@@ -355,17 +437,19 @@ class NativeArcadeServer:
         if elapsed < 5000:
             return
         if self.sent:
-            print("stream: %.1f sent fps %.1f ack fps %.1f kB/s %.1f kB/frame in-flight %d inputs %d" % (
+            print("stream: source %.1f fps, %.1f sent fps %.1f ack fps %.1f kB/s %.1f kB/frame in-flight %d inputs %d" % (
+                self.src_frames * 1000.0 / elapsed,
                 self.sent * 1000.0 / elapsed, self.acked * 1000.0 / elapsed,
                 self.bytes_sent / 1024.0 * 1000.0 / elapsed,
                 self.bytes_sent / 1024.0 / self.sent, len(self.pending), self.inputs))
         self.sent = self.acked = self.bytes_sent = self.inputs = 0
+        self.src_frames = 0
         self.last_stats = now
 
     def run(self):
-        print("Tufty native arcade TCP listening on %s:%d 160x120 %dfps tile=%d window=%d" % (
+        print("Tufty native arcade TCP listening on %s:%d 160x120 max %dfps tile=%d window=%d" % (
             self.host, self.port, round(1.0 / self.period), self.tile, self.window))
-        while True:
+        while self.running:
             self.accept_client()
             self.pump_tx()
             self.pump_client()
@@ -376,6 +460,9 @@ class NativeArcadeServer:
                 self.next_frame = now + self.period
             self.report(now_ms())
             time.sleep(0.001)
+
+    def stop(self):
+        self.running = False
 
     def close(self):
         self.close_client("server stopping")

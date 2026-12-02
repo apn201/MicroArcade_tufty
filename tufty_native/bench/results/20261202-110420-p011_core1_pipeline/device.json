@@ -1,0 +1,66 @@
+{
+  "hello": {
+    "codec_version": 12,
+    "width": 160,
+    "boot_pm": 10486080,
+    "pitch": 160,
+    "version": "3.4.0; MicroPython bw-1.29.0-gc,   on 2026-09-23",
+    "freq": 250000000,
+    "app": 2,
+    "impl": "micropython",
+    "height": 120,
+    "raw_len": 76800,
+    "uname": [
+      "rp2",
+      "rp2",
+      "1.29.0",
+      "bw-1.29.0-gc,   on 2026-09-23 (GNU 13.3.1 MinSizeRel)",
+      "Pimoroni Tufty 2350 with RP2350"
+    ],
+    "wlan": {
+      "pm": 16,
+      "rssi": -62,
+      "channel": 11,
+      "ip": "192.168.86.56",
+      "txpower": 31
+    },
+    "mem_free": 5648224
+  },
+  "codecs": {
+    "codecs": [
+      "c1_info",
+      "c1_jpeg",
+      "c1_pal8w",
+      "c1_png",
+      "c1_present_local",
+      "jpeg_into",
+      "jpeg_into_b",
+      "jpeg_load",
+      "jpeg_win",
+      "pal4",
+      "pal8",
+      "pal8f",
+      "pal8il",
+      "pal8w",
+      "pal8w_win",
+      "pio_check",
+      "png_into",
+      "png_load",
+      "png_win",
+      "probe",
+      "probe2",
+      "rgb565",
+      "rgb565w",
+      "rgba",
+      "sink",
+      "thr_jpeg",
+      "thr_pal8w",
+      "thr_png",
+      "thr_zpal8",
+      "tiles8",
+      "zpal8"
+    ],
+    "codec_version": 13,
+    "mem_free": 7728128
+  }
+}

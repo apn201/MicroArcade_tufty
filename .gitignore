@@ -16,6 +16,7 @@ client/tufty_app/micro_arcade/settings.py
 tufty_native/apps/tufty_probe/settings.py
 tufty_native/apps/tufty_tcp_probe/settings.py
 tufty_native/apps/tufty_arcade/settings.py
+tufty_native/apps/tufty_bench/settings.py
 
 # python
 __pycache__/
@@ -54,3 +55,6 @@ kiosk/media/
 *.mkv
 *.webm
 *.avi
+
+# Tufty Cast personal game profiles
+tufty_native/capture/profiles.json
