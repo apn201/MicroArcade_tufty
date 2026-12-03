@@ -27,6 +27,7 @@ __pycache__/
 *.jpg
 *.png
 !docs/**/*.png
+!docs/**/*.jpg
 !client/tufty_app/micro_arcade/icon.png
 
 # build products (new layout)

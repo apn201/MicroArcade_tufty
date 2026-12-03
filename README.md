@@ -10,6 +10,15 @@ display driver doubles to the 320×240 panel. One core receives and decodes
 each frame while the other core puts the previous one on screen. It does not
 use the former M5/Atom UDP client protocol.
 
+<p>
+  <img src="docs/images/tufty-retro-game.jpg" alt="Tufty 2350 in the C64-style front cover, showing a DOS game streamed from the PC" width="49%">
+  <img src="docs/images/tufty-cyberpunk.jpg" alt="Cyberpunk 2077 streamed to the Tufty 2350 with Tufty Cast" width="49%">
+</p>
+
+- Front cover, 3D printable: [Tufty Micro Arcade, C64 inspired front cover](https://www.printables.com/model/1928753-tufty-micro-arcade-c64-inspired-front-cover-for-pi) on Printables
+- Video: [Tufty 2350 Micro Arcade: C64-Style Faceplate](https://www.youtube.com/watch?v=N-Dd11FqQ7A)
+- Video: [Tufty 2350 Micro Arcade: C64-Style Faceplate + Retro PC Games](https://www.youtube.com/watch?v=DVUg87K632A)
+
 ## What runs where
 
 ```
